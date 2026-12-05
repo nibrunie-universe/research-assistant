@@ -8,11 +8,15 @@ import type {
   IndexedPaper,
   JumpOrigin,
   PanelSide,
+  PaperNote,
+  PaperSummary,
   PaperToken,
 } from './types'
 
 export const App: React.FC = () => {
   const [paper, setPaper] = useState<IndexedPaper | null>(null)
+  const [library, setLibrary] = useState<PaperSummary[]>([])
+  const [notes, setNotes] = useState<PaperNote[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1.25)
@@ -24,6 +28,101 @@ export const App: React.FC = () => {
   const mainFrameRef = useRef<HTMLElement | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
 
+  const fetchLibrary = useCallback(async () => {
+    try {
+      const res = await fetch('/api/papers')
+      if (!res.ok) return
+      const data = await res.json()
+      if (Array.isArray(data.papers)) {
+        setLibrary(data.papers)
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchLibrary()
+  }, [fetchLibrary])
+
+  // Load persisted notes from SQLite whenever the active paper changes
+  useEffect(() => {
+    if (!paper?.paper_id) {
+      setNotes([])
+      return
+    }
+    let cancelled = false
+    fetch(`/api/papers/${paper.paper_id}/notes`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.notes)) {
+          setNotes(data.notes)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNotes([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [paper?.paper_id])
+
+  const handleSaveNotes = useCallback(
+    async (nextNotes: PaperNote[]) => {
+      if (!paper) return
+      setNotes(nextNotes)
+      try {
+        const res = await fetch(`/api/papers/${paper.paper_id}/notes`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notes: nextNotes }),
+        })
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new Error(body.detail || `Could not save notes (${res.status})`)
+        }
+        const saved = await res.json()
+        if (Array.isArray(saved.notes)) {
+          setNotes(saved.notes)
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to save notes.')
+      }
+    },
+    [paper],
+  )
+
+  const handleExportNotes = useCallback(() => {
+    if (!paper) return
+    window.location.href = `/api/papers/${paper.paper_id}/notes/export`
+  }, [paper])
+
+  const handleImportNotes = useCallback(
+    async (file: File) => {
+      if (!paper) return
+      setError(null)
+      try {
+        const formData = new FormData()
+        formData.append('file', file)
+        const res = await fetch(`/api/papers/${paper.paper_id}/notes/import`, {
+          method: 'POST',
+          body: formData,
+        })
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new Error(body.detail || `Could not import notes (${res.status})`)
+        }
+        const imported = await res.json()
+        if (Array.isArray(imported.notes)) {
+          setNotes(imported.notes)
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to import notes JSON.')
+      }
+    },
+    [paper],
+  )
+
   const flashTokenHighlight = useCallback((tokenIndex: number) => {
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current)
@@ -34,6 +133,29 @@ export const App: React.FC = () => {
       highlightTimerRef.current = null
     }, 2200)
   }, [])
+
+  const handleJumpToSection = useCallback(
+    (tokenIndex: number, page: number, label: string) => {
+      const container = mainFrameRef.current
+      if (!container) return
+      const origin: JumpOrigin = {
+        scrollTop: container.scrollTop,
+        scrollLeft: container.scrollLeft,
+        page,
+        tokenIndex,
+        label,
+      }
+      setJumpHistory((prev) => [...prev.slice(-19), origin])
+      const targetEl =
+        container.querySelector<HTMLElement>(`[data-token-index="${tokenIndex}"]`) ||
+        container.querySelector<HTMLElement>(`[data-page-number="${page}"]`)
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+      }
+      flashTokenHighlight(tokenIndex)
+    },
+    [flashTokenHighlight],
+  )
 
   useEffect(() => {
     return () => {
@@ -67,13 +189,14 @@ export const App: React.FC = () => {
         }
         const data: IndexedPaper = await res.json()
         setPaper(data)
+        fetchLibrary()
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to upload PDF.')
       } finally {
         setLoading(false)
       }
     },
-    [resetNavigationState],
+    [resetNavigationState, fetchLibrary],
   )
 
   const handleLoadUrl = useCallback(
@@ -93,13 +216,14 @@ export const App: React.FC = () => {
         }
         const data: IndexedPaper = await res.json()
         setPaper(data)
+        fetchLibrary()
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to fetch PDF from URL.')
       } finally {
         setLoading(false)
       }
     },
-    [resetNavigationState],
+    [resetNavigationState, fetchLibrary],
   )
 
   const handleLoadSample = useCallback(async () => {
@@ -114,12 +238,115 @@ export const App: React.FC = () => {
       }
       const data: IndexedPaper = await res.json()
       setPaper(data)
+      fetchLibrary()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load sample paper.')
     } finally {
       setLoading(false)
     }
-  }, [resetNavigationState])
+  }, [resetNavigationState, fetchLibrary])
+
+  const handleSelectPaper = useCallback(
+    async (paperId: string) => {
+      setLoading(true)
+      setError(null)
+      resetNavigationState()
+      try {
+        const res = await fetch(`/api/papers/${paperId}`)
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new Error(body.detail || `Could not load paper (${res.status})`)
+        }
+        const data: IndexedPaper = await res.json()
+        setPaper(data)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load stored paper.')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [resetNavigationState],
+  )
+
+  const handleRenamePaper = useCallback(
+    async (paperId: string, newTitle: string) => {
+      setError(null)
+      try {
+        const res = await fetch(`/api/papers/${paperId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: newTitle }),
+        })
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new Error(body.detail || `Rename failed (${res.status})`)
+        }
+        const updated: IndexedPaper = await res.json()
+        setPaper((prev) => (prev && prev.paper_id === paperId ? { ...prev, title: updated.title } : prev))
+        fetchLibrary()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to rename paper.')
+      }
+    },
+    [fetchLibrary],
+  )
+
+  const handleReparse = useCallback(async () => {
+    if (!paper) return
+    setLoading(true)
+    setError(null)
+    resetNavigationState()
+    try {
+      const res = await fetch(`/api/papers/${paper.paper_id}/reparse`, {
+        method: 'POST',
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.detail || `Reparse failed (${res.status})`)
+      }
+      const data: IndexedPaper = await res.json()
+      setPaper(data)
+      fetchLibrary()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reparse paper.')
+    } finally {
+      setLoading(false)
+    }
+  }, [paper, resetNavigationState, fetchLibrary])
+
+  const handleImportAnnotations = useCallback(
+    async (file: File) => {
+      if (!paper) return
+      setLoading(true)
+      setError(null)
+      setActiveMatch(null)
+      try {
+        const formData = new FormData()
+        formData.append('file', file)
+        const res = await fetch(`/api/papers/${paper.paper_id}/annotations/import`, {
+          method: 'POST',
+          body: formData,
+        })
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new Error(body.detail || `Import failed (${res.status})`)
+        }
+        const data: IndexedPaper = await res.json()
+        setPaper(data)
+        fetchLibrary()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to import annotations JSON.')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [paper, fetchLibrary],
+  )
+
+  const handleExportAnnotations = useCallback(() => {
+    if (!paper) return
+    window.location.href = `/api/papers/${paper.paper_id}/annotations`
+  }, [paper])
 
   const handleTokenHover = useCallback(
     (token: PaperToken) => {
@@ -154,7 +381,6 @@ export const App: React.FC = () => {
           ? `Eq. (${match.equation.number})`
           : match.symbol
 
-      // Push current scroll & token position so user can jump back
       const origin: JumpOrigin = {
         scrollTop: container.scrollTop,
         scrollLeft: container.scrollLeft,
@@ -164,7 +390,6 @@ export const App: React.FC = () => {
       }
       setJumpHistory((prev) => [...prev.slice(-19), origin])
 
-      // Scroll smoothly to the definition token (fallback to target page container)
       const targetEl =
         container.querySelector<HTMLElement>(`[data-token-index="${targetTokenIndex}"]`) ||
         container.querySelector<HTMLElement>(`[data-page-number="${targetPage}"]`)
@@ -194,7 +419,6 @@ export const App: React.FC = () => {
     })
   }, [flashTokenHighlight])
 
-  // Keyboard shortcuts to jump back: Alt+ArrowLeft (⌥←) or Cmd+[ / Ctrl+[
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (jumpHistory.length === 0) return
@@ -225,6 +449,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Header
         paper={paper}
+        library={library}
         loading={loading}
         zoom={zoom}
         panelSide={panelSide}
@@ -232,13 +457,26 @@ export const App: React.FC = () => {
         onUploadFile={handleUploadFile}
         onLoadUrl={handleLoadUrl}
         onLoadSample={handleLoadSample}
+        onSelectPaper={handleSelectPaper}
+        onRenamePaper={handleRenamePaper}
         onZoomChange={setZoom}
         onPanelSideChange={setPanelSide}
         onJumpBack={handleJumpBack}
       />
 
       <div className={`workspace workspace-panel-${panelSide}`}>
-        {panelSide === 'left' && <SidePanel side="left" activeMatch={activeMatch} />}
+        {panelSide === 'left' && (
+          <SidePanel
+            side="left"
+            paper={paper}
+            activeMatch={activeMatch}
+            notes={notes}
+            onSaveNotes={handleSaveNotes}
+            onExportNotes={handleExportNotes}
+            onImportNotes={handleImportNotes}
+            onJumpToSection={handleJumpToSection}
+          />
+        )}
 
         <PdfViewer
           paper={paper}
@@ -253,9 +491,24 @@ export const App: React.FC = () => {
           onTokenClick={handleTokenClick}
           onDropFile={handleUploadFile}
           onLoadSample={handleLoadSample}
+          onReparse={handleReparse}
+          onRenamePaper={handleRenamePaper}
+          onImportAnnotations={handleImportAnnotations}
+          onExportAnnotations={handleExportAnnotations}
         />
 
-        {panelSide === 'right' && <SidePanel side="right" activeMatch={activeMatch} />}
+        {panelSide === 'right' && (
+          <SidePanel
+            side="right"
+            paper={paper}
+            activeMatch={activeMatch}
+            notes={notes}
+            onSaveNotes={handleSaveNotes}
+            onExportNotes={handleExportNotes}
+            onImportNotes={handleImportNotes}
+            onJumpToSection={handleJumpToSection}
+          />
+        )}
       </div>
     </div>
   )

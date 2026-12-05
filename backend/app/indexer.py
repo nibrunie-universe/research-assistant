@@ -869,13 +869,71 @@ def index_variables(
     return result
 
 
+# Numbered or standard scientific section heading line
+# e.g. "1. Introduction", "2.1 Scaled Dot-Product Attention", "1. Goal of the paper. Let F..."
+_SECTION_HEADING_RE = re.compile(
+    r"^\s*(?:(\d{1,2}(?:\.\d{1,2})?\.?)\s+([A-Z][A-Za-z0-9\-\s,:;/]{2,75}?)(?:\.\s+[A-Z]|\s*$)|(Abstract|Introduction|Background|Related Work|Methodology|Methods|Experiments|Results|Discussion|Conclusion|Conclusions|Acknowledgments|Acknowledgements|References|Appendix)(?:\.|\s*$))",
+)
+
+
+def index_sections(
+    full_text: str,
+    char_spans: list[tuple[int, int, int, int]],
+) -> list[dict[str, Any]]:
+    """Extract ordered section headings from the paper with page & token_index."""
+    span_starts = [s[0] for s in char_spans]
+    sections: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+
+    pos = 0
+    for raw_line in full_text.splitlines(keepends=True):
+        stripped = raw_line.strip()
+        if stripped and len(stripped) <= 180:
+            m = _SECTION_HEADING_RE.match(stripped)
+            if m:
+                if m.group(1) and m.group(2):
+                    num = m.group(1).rstrip(".")
+                    heading = re.sub(r"\s*-\s*", "-", m.group(2).strip().rstrip(".:"))
+                    # Reject figure/table captions or bibliography/date lines
+                    if (
+                        len(heading) >= 3
+                        and not heading.lower().startswith(("fig", "table", "eq", "http", "doi"))
+                        and not re.match(r"^\d+$", heading)
+                    ):
+                        label = f"{num}. {heading}"
+                    else:
+                        label = ""
+                elif m.group(3):
+                    label = m.group(3).strip()
+                else:
+                    label = ""
+
+                if label:
+                    key = label.lower()
+                    if key not in seen_titles:
+                        seen_titles.add(key)
+                        tok_idx, page = _lookup_token_at_char(pos, span_starts, char_spans)
+                        sections.append(
+                            {
+                                "id": f"sec-{len(sections) + 1}",
+                                "title": label,
+                                "page": page,
+                                "token_index": tok_idx,
+                            }
+                        )
+        pos += len(raw_line)
+
+    return sections
+
+
 def index_paper(
     full_text: str,
     char_spans: list[tuple[int, int, int, int]],
 ) -> dict[str, Any]:
-    """Index variables, functions, and numbered equations in a parsed scientific paper."""
+    """Index variables, functions, numbered equations, and sections in a parsed scientific paper."""
     definitions = index_variables(full_text, char_spans)
     equations = index_equations(full_text, char_spans)
+    sections = index_sections(full_text, char_spans)
 
     # Also extract any ":=" variable/function definitions from assembled multi-line equations
     for eq_num, eq in equations.items():
@@ -921,6 +979,7 @@ def index_paper(
     return {
         "definitions": definitions,
         "equations": equations,
+        "sections": sections,
         "variable_count": len(variable_syms),
         "function_count": len(function_syms),
         "equation_count": len(equations),

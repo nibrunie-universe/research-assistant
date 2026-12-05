@@ -1,4 +1,4 @@
-# Paper Reader
+# Research Assistant
 
 A web application for reading scientific papers with instant hover-triggered variable definitions.
 

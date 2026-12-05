@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist'
-import { FileUp, Loader2 } from 'lucide-react'
+import { Check, Download, FileUp, Loader2, Pencil, RefreshCw, Upload, X } from 'lucide-react'
 import type { ActiveVariableMatch, IndexedPaper, PaperPage, PaperToken } from '../types'
 
 GlobalWorkerOptions.workerSrc = new URL(
@@ -102,10 +102,11 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
       data-page-number={pageData.page}
     >
       <canvas ref={canvasRef} className="pdf-canvas" />
-      <div className="token-overlay" aria-hidden="true">
+      <div className="token-overlay">
         {pageData.tokens.map((tok) => {
           const isMatched = hoveredIndex === tok.index
           const isJumpTarget = highlightedTokenIndex === tok.index
+          const boxHeightPx = Math.max((tok.y1 - tok.y0) * renderedSize.h, 8)
           return (
             <span
               key={tok.index}
@@ -115,14 +116,24 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
                 top: `${tok.y0 * 100}%`,
                 width: `${Math.max((tok.x1 - tok.x0) * 100, 0.55)}%`,
                 height: `${Math.max((tok.y1 - tok.y0) * 100, 0.9)}%`,
+                fontSize: `${Math.max(boxHeightPx * 0.85, 6)}px`,
+                lineHeight: `${boxHeightPx}px`,
               }}
               data-token-index={tok.index}
               data-token-text={tok.normalized}
               title={isMatched ? hoveredJumpTitle : undefined}
               onMouseEnter={() => onTokenHover(tok)}
               onMouseLeave={onTokenLeave}
-              onClick={() => onTokenClick(tok)}
-            />
+              onClick={() => {
+                const selection = window.getSelection()
+                if (selection && selection.toString().trim().length > 0) {
+                  return
+                }
+                onTokenClick(tok)
+              }}
+            >
+              {tok.text}{' '}
+            </span>
           )
         })}
       </div>
@@ -144,6 +155,10 @@ interface PdfViewerProps {
   onTokenClick: (token: PaperToken) => void
   onDropFile: (file: File) => void
   onLoadSample: () => void
+  onReparse: () => void
+  onRenamePaper: (paperId: string, newTitle: string) => Promise<void>
+  onImportAnnotations: (file: File) => void
+  onExportAnnotations: () => void
 }
 
 export const PdfViewer: React.FC<PdfViewerProps> = ({
@@ -159,10 +174,21 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   onTokenClick,
   onDropFile,
   onLoadSample,
+  onReparse,
+  onRenamePaper,
+  onImportAnnotations,
+  onExportAnnotations,
 }) => {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
   const [pdfLoading, setPdfLoading] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
+  const jsonInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    setEditingTitle(false)
+  }, [paper?.paper_id])
 
   useEffect(() => {
     if (!paper) {
@@ -259,12 +285,141 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       ) : (
         <div className="pages-scroll">
           <div className="paper-title-bar">
-            <span className="paper-title-text" title={paper.title}>
-              {paper.title}
-            </span>
-            <span className="paper-pages-meta">
-              {paper.num_pages} {paper.num_pages === 1 ? 'page' : 'pages'}
-            </span>
+            <div className="paper-title-left">
+              {editingTitle ? (
+                <form
+                  className="inline-rename-form"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const trimmed = titleDraft.trim()
+                    if (!trimmed) return
+                    await onRenamePaper(paper.paper_id, trimmed)
+                    setEditingTitle(false)
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="rename-input"
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation()
+                        setEditingTitle(false)
+                      }
+                    }}
+                    autoFocus
+                    maxLength={220}
+                    aria-label="Paper label"
+                    data-testid="paper-label-input"
+                  />
+                  <button
+                    type="submit"
+                    className="icon-btn icon-btn-sm"
+                    title="Save label"
+                    disabled={!titleDraft.trim()}
+                    data-testid="save-label-btn"
+                  >
+                    <Check size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title="Cancel"
+                    onClick={() => setEditingTitle(false)}
+                  >
+                    <X size={14} />
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <span
+                    className="paper-title-text"
+                    title={`${paper.title} (double-click to rename)`}
+                    onDoubleClick={() => {
+                      setTitleDraft(paper.title)
+                      setEditingTitle(true)
+                    }}
+                  >
+                    {paper.title}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title="Change paper label"
+                    aria-label="Change paper label"
+                    data-testid="rename-paper-btn"
+                    onClick={() => {
+                      setTitleDraft(paper.title)
+                      setEditingTitle(true)
+                    }}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                </>
+              )}
+              <span className="paper-pages-meta">
+                {paper.num_pages} {paper.num_pages === 1 ? 'page' : 'pages'}
+              </span>
+              {paper.cached && (
+                <span
+                  className="cache-pill"
+                  title="Loaded from stored JSON / SQLite annotations cache"
+                  data-testid="cached-badge"
+                >
+                  Cached
+                </span>
+              )}
+            </div>
+
+            <div className="paper-actions">
+              <input
+                ref={jsonInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) {
+                    onImportAnnotations(file)
+                    e.target.value = ''
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={onReparse}
+                disabled={loading}
+                title="Force re-parse the PDF and regenerate stored JSON annotations"
+                data-testid="reparse-btn"
+              >
+                <RefreshCw size={13} />
+                <span>Reparse</span>
+              </button>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={onExportAnnotations}
+                disabled={loading}
+                title="Export stored annotations as JSON"
+                data-testid="export-json-btn"
+              >
+                <Download size={13} />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => jsonInputRef.current?.click()}
+                disabled={loading}
+                title="Import annotations from a JSON file"
+                data-testid="import-json-btn"
+              >
+                <Upload size={13} />
+                <span>Import JSON</span>
+              </button>
+            </div>
           </div>
 
           {pdfDoc &&

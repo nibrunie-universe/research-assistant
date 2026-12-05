@@ -1,20 +1,32 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   BookOpen,
+  Check,
+  ChevronDown,
+  Database,
   FileUp,
   Link2,
   Loader2,
   PanelLeft,
   PanelRight,
+  Pencil,
   Sparkles,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { APP_VERSION, type IndexedPaper, type JumpOrigin, type PanelSide } from '../types'
+import {
+  APP_VERSION,
+  type IndexedPaper,
+  type JumpOrigin,
+  type PanelSide,
+  type PaperSummary,
+} from '../types'
 
 interface HeaderProps {
   paper: IndexedPaper | null
+  library: PaperSummary[]
   loading: boolean
   zoom: number
   panelSide: PanelSide
@@ -22,6 +34,8 @@ interface HeaderProps {
   onUploadFile: (file: File) => void
   onLoadUrl: (url: string) => void
   onLoadSample: () => void
+  onSelectPaper: (paperId: string) => void
+  onRenamePaper: (paperId: string, newTitle: string) => Promise<void>
   onZoomChange: (nextZoom: number) => void
   onPanelSideChange: (side: PanelSide) => void
   onJumpBack: () => void
@@ -29,6 +43,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   paper,
+  library,
   loading,
   zoom,
   panelSide,
@@ -36,15 +51,32 @@ export const Header: React.FC<HeaderProps> = ({
   onUploadFile,
   onLoadUrl,
   onLoadSample,
+  onSelectPaper,
+  onRenamePaper,
   onZoomChange,
   onPanelSideChange,
   onJumpBack,
 }) => {
   const [urlInput, setUrlInput] = useState('')
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftTitle, setDraftTitle] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const libraryMenuRef = useRef<HTMLDivElement | null>(null)
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
   const backShortcutLabel = isMac ? '⌥←' : 'Alt+←'
   const lastJump = jumpHistory.length > 0 ? jumpHistory[jumpHistory.length - 1] : null
+
+  useEffect(() => {
+    if (!libraryOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (libraryMenuRef.current && !libraryMenuRef.current.contains(e.target as Node)) {
+        setLibraryOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [libraryOpen])
 
   const handleSubmitUrl = (e: React.FormEvent) => {
     e.preventDefault()
@@ -66,9 +98,9 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="header-left">
         <div className="brand">
           <BookOpen size={19} className="brand-icon" />
-          <span className="brand-name">Paper Reader</span>
+          <span className="brand-name">Research Assistant</span>
           <span className="version-pill" data-testid="app-version" title="Application version">
-            v{paper?.version || APP_VERSION}
+            v{APP_VERSION}
           </span>
         </div>
 
@@ -121,6 +153,131 @@ export const Header: React.FC<HeaderProps> = ({
           <Sparkles size={14} />
           <span>Sample Paper</span>
         </button>
+
+        <div className="library-dropdown" ref={libraryMenuRef}>
+          <button
+            type="button"
+            className={`btn btn-ghost ${libraryOpen ? 'active-menu-btn' : ''}`}
+            disabled={loading}
+            onClick={() => setLibraryOpen((o) => !o)}
+            aria-expanded={libraryOpen}
+            aria-haspopup="menu"
+            data-testid="library-menu-btn"
+            title="Select a stored paper from the SQLite library"
+          >
+            <Database size={14} />
+            <span>Papers ({library.length})</span>
+            <ChevronDown size={13} />
+          </button>
+
+          {libraryOpen && (
+            <div className="library-menu" role="menu" data-testid="library-menu">
+              {library.length === 0 ? (
+                <div className="library-empty">
+                  No papers stored yet. Upload a PDF, load a URL, or open the sample paper.
+                </div>
+              ) : (
+                library.map((item) => {
+                  const isActive = paper?.paper_id === item.paper_id
+                  const isEditing = editingId === item.paper_id
+
+                  if (isEditing) {
+                    return (
+                      <form
+                        key={item.paper_id}
+                        className="library-edit-form"
+                        onSubmit={async (e) => {
+                          e.preventDefault()
+                          const trimmed = draftTitle.trim()
+                          if (!trimmed) return
+                          await onRenamePaper(item.paper_id, trimmed)
+                          setEditingId(null)
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="rename-input"
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation()
+                              setEditingId(null)
+                            }
+                          }}
+                          autoFocus
+                          maxLength={220}
+                          aria-label="Edit paper label"
+                        />
+                        <button
+                          type="submit"
+                          className="icon-btn icon-btn-sm"
+                          title="Save label"
+                          disabled={!draftTitle.trim()}
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm"
+                          title="Cancel"
+                          onClick={() => setEditingId(null)}
+                        >
+                          <X size={14} />
+                        </button>
+                      </form>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={item.paper_id}
+                      className={`library-item-row ${isActive ? 'library-item-active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="library-item"
+                        onClick={() => {
+                          setLibraryOpen(false)
+                          setEditingId(null)
+                          onSelectPaper(item.paper_id)
+                        }}
+                      >
+                        <div className="library-item-top">
+                          <span className="library-item-title" title={item.title}>
+                            {item.title}
+                          </span>
+                          <span className={`source-tag source-tag-${item.source_type}`}>
+                            {item.source_type}
+                          </span>
+                        </div>
+                        <div className="library-item-meta" title={item.source}>
+                          <span>
+                            {item.num_pages}p · {item.variable_count} vars · {item.function_count} funcs · {item.equation_count} eqs
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="library-rename-btn"
+                        title="Rename paper label"
+                        aria-label={`Rename ${item.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setEditingId(item.paper_id)
+                          setDraftTitle(item.title)
+                        }}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="header-right">

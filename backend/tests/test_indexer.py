@@ -126,7 +126,12 @@ def test_equation_and_function_indexing() -> None:
         assert eqs[ref_num]["token_index"] < tok["index"]
 
 
-def test_api_sample_upload_and_pdf_streaming() -> None:
+def test_api_sample_upload_and_pdf_streaming(tmp_path, monkeypatch) -> None:
+    import app.main as main_mod
+    from app.storage import PaperStorage
+
+    monkeypatch.setattr(main_mod, "storage", PaperStorage(data_dir=tmp_path))
+
     # Health check includes version
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
@@ -225,4 +230,206 @@ def test_latex_delta_eta_n_ufp_and_multiline_eq_1_2() -> None:
     assert "ufp" in eqs["1.2"]["formula"]
     refs_12 = [t for p in parsed["pages"] for t in p["tokens"] if t.get("eq_ref") == "1.2"]
     assert any(eqs["1.2"]["token_index"] < t["index"] for t in refs_12)
+
+
+def test_sqlite_json_storage_cache_import_and_reparse(tmp_path, monkeypatch) -> None:
+    """Verify SQLite + JSON file creation, source tagging, cache reuse,
+    library listing, JSON export/import, and force reparse."""
+    import json
+    import app.main as main_mod
+    from app.storage import PaperStorage
+
+    isolated_storage = PaperStorage(data_dir=tmp_path)
+    monkeypatch.setattr(main_mod, "storage", isolated_storage)
+
+    # Initially empty library
+    r_list0 = client.get("/api/papers")
+    assert r_list0.status_code == 200
+    assert r_list0.json()["papers"] == []
+
+    # 1. First read creates JSON file tagged with source + SQLite row (cached=False)
+    r_first = client.post("/api/papers/sample")
+    assert r_first.status_code == 200
+    first = r_first.json()
+    paper_id = first["paper_id"]
+    assert first["cached"] is False
+    assert first["source"] == main_mod.SAMPLE_SOURCE
+
+    ann_file = tmp_path / "annotations" / f"{paper_id}.json"
+    assert ann_file.is_file()
+    ann_disk = json.loads(ann_file.read_text(encoding="utf-8"))
+    assert ann_disk["source"] == main_mod.SAMPLE_SOURCE
+    assert "definitions" in ann_disk and "equations" in ann_disk
+
+    # 2. Second request reuses stored annotations (cached=True)
+    r_second = client.post("/api/papers/sample")
+    assert r_second.status_code == 200
+    assert r_second.json()["cached"] is True
+    assert r_second.json()["paper_id"] == paper_id
+
+    # 3. Library menu endpoint lists the stored paper
+    r_list = client.get("/api/papers")
+    assert r_list.status_code == 200
+    papers = r_list.json()["papers"]
+    assert len(papers) == 1
+    assert papers[0]["paper_id"] == paper_id
+    assert papers[0]["source"] == main_mod.SAMPLE_SOURCE
+
+    # 4. Select stored paper by ID
+    r_get = client.get(f"/api/papers/{paper_id}")
+    assert r_get.status_code == 200
+    assert r_get.json()["cached"] is True
+
+    # 5. Export annotations JSON, modify it, and import it back
+    r_exp = client.get(f"/api/papers/{paper_id}/annotations")
+    assert r_exp.status_code == 200
+    exported = r_exp.json()
+    exported["definitions"]["Z_custom"] = [
+        {
+            "symbol": "Z_custom",
+            "definition": "custom imported test variable",
+            "context": "Imported manually.",
+            "page": 1,
+            "token_index": 1,
+            "require_math_context": False,
+            "kind": "variable",
+        }
+    ]
+    r_imp = client.post(
+        f"/api/papers/{paper_id}/annotations/import",
+        files={
+            "file": (
+                "custom-annotations.json",
+                json.dumps(exported).encode("utf-8"),
+                "application/json",
+            )
+        },
+    )
+    assert r_imp.status_code == 200
+    assert "Z_custom" in r_imp.json()["definitions"]
+
+    # Confirm persisted in both JSON file and SQLite
+    r_after_imp = client.get(f"/api/papers/{paper_id}")
+    assert "Z_custom" in r_after_imp.json()["definitions"]
+
+    # 6. Force reparse regenerates fresh annotations from PDF (removing Z_custom)
+    r_reparse = client.post(f"/api/papers/{paper_id}/reparse")
+    assert r_reparse.status_code == 200
+    reparsed = r_reparse.json()
+    assert reparsed["cached"] is False
+    assert "Z_custom" not in reparsed["definitions"]
+    assert reparsed["variable_count"] >= 20
+
+    # 7. Rename paper label updates SQLite + JSON file and persists across reparse
+    r_rename = client.patch(
+        f"/api/papers/{paper_id}",
+        json={"title": "Rump 2011 — Custom Label"},
+    )
+    assert r_rename.status_code == 200
+    assert r_rename.json()["title"] == "Rump 2011 — Custom Label"
+    assert json.loads(ann_file.read_text(encoding="utf-8"))["title"] == "Rump 2011 — Custom Label"
+    assert client.get("/api/papers").json()["papers"][0]["title"] == "Rump 2011 — Custom Label"
+
+    # Reparse preserves custom label
+    r_reparse2 = client.post(f"/api/papers/{paper_id}/reparse")
+    assert r_reparse2.status_code == 200
+    assert r_reparse2.json()["title"] == "Rump 2011 — Custom Label"
+
+    # Empty label rejected with 400
+    r_empty = client.patch(f"/api/papers/{paper_id}", json={"title": "   "})
+    assert r_empty.status_code == 400
+
+
+def test_paper_sections_and_notes_sqlite_json_io(tmp_path, monkeypatch) -> None:
+    """Verify section extraction, unlinked & section-linked notes stored as JSON
+    in SQLite, and notes JSON export/import."""
+    import json
+    import app.main as main_mod
+    from app.storage import PaperStorage
+
+    monkeypatch.setattr(main_mod, "storage", PaperStorage(data_dir=tmp_path))
+
+    r_sample = client.post("/api/papers/sample")
+    assert r_sample.status_code == 200
+    paper = r_sample.json()
+    paper_id = paper["paper_id"]
+
+    # Sections extracted
+    sections = paper["sections"]
+    assert len(sections) >= 4
+    assert any("Scaled Dot-Product Attention" in s["title"] for s in sections)
+
+    # Initially empty notes
+    r_notes0 = client.get(f"/api/papers/{paper_id}/notes")
+    assert r_notes0.status_code == 200
+    assert r_notes0.json()["notes"] == []
+
+    # Save an unlinked note and a section-linked note
+    sec = sections[1]
+    r_put = client.put(
+        f"/api/papers/{paper_id}/notes",
+        json={
+            "notes": [
+                {
+                    "id": "n-1",
+                    "content": "General takeaway about adaptive scaling.",
+                    "section_id": None,
+                    "section_title": None,
+                    "section_page": None,
+                    "section_token_index": None,
+                },
+                {
+                    "id": "n-2",
+                    "content": "Check temperature schedule in this section.",
+                    "section_id": sec["id"],
+                    "section_title": sec["title"],
+                    "section_page": sec["page"],
+                    "section_token_index": sec["token_index"],
+                },
+            ]
+        },
+    )
+    assert r_put.status_code == 200
+    saved = r_put.json()["notes"]
+    assert len(saved) == 2
+    assert saved[0]["section_title"] is None
+    assert saved[1]["section_title"] == sec["title"]
+
+    # Export notes JSON
+    r_exp = client.get(f"/api/papers/{paper_id}/notes/export")
+    assert r_exp.status_code == 200
+    exported = r_exp.json()
+    assert exported["paper_id"] == paper_id
+    assert len(exported["notes"]) == 2
+
+    # Modify exported JSON and import it back
+    exported["notes"].append(
+        {
+            "id": "n-3",
+            "content": "Imported note from external JSON file.",
+            "section_id": "custom:Appendix A",
+            "section_title": "Appendix A",
+            "section_page": None,
+            "section_token_index": None,
+        }
+    )
+    r_imp = client.post(
+        f"/api/papers/{paper_id}/notes/import",
+        files={
+            "file": (
+                "notes.json",
+                json.dumps(exported).encode("utf-8"),
+                "application/json",
+            )
+        },
+    )
+    assert r_imp.status_code == 200
+    assert len(r_imp.json()["notes"]) == 3
+
+    # Verify persisted in SQLite on subsequent GET
+    r_get = client.get(f"/api/papers/{paper_id}/notes")
+    assert len(r_get.json()["notes"]) == 3
+    assert r_get.json()["notes"][2]["content"] == "Imported note from external JSON file."
+
+
 

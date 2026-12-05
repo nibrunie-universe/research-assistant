@@ -1,5 +1,5 @@
 """Generates a clean, multi-page sample scientific paper PDF using PyMuPDF Story
-for instant offline testing and demonstration of Paper Reader."""
+for instant offline testing and demonstration of Research Assistant."""
 
 from __future__ import annotations
 

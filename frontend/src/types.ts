@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.3.0'
+export const APP_VERSION = '0.8.0'
 
 export interface PaperToken {
   index: number
@@ -41,18 +41,55 @@ export interface EquationDefinition {
   context: string
 }
 
+export interface PaperSummary {
+  paper_id: string
+  source: string
+  source_type: 'url' | 'upload' | 'sample' | string
+  title: string
+  num_pages: number
+  variable_count: number
+  function_count: number
+  equation_count: number
+  version: string
+  created_at: string
+  updated_at: string
+}
+
+export interface PaperSection {
+  id: string
+  title: string
+  page: number
+  token_index: number
+}
+
+export interface PaperNote {
+  id: string
+  content: string
+  section_id: string | null
+  section_title: string | null
+  section_page: number | null
+  section_token_index: number | null
+  created_at: string
+  updated_at: string
+}
+
 export interface IndexedPaper {
   paper_id: string
   version?: string
+  source?: string
+  source_type?: string
   title: string
   num_pages: number
   pages: PaperPage[]
   definitions: Record<string, VariableDefinition[]>
   equations: Record<string, EquationDefinition>
+  sections: PaperSection[]
   variable_count: number
   function_count: number
   equation_count: number
   pdf_url: string
+  cached?: boolean
+  updated_at?: string
 }
 
 export interface ActiveSymbolMatch {
