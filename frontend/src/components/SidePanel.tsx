@@ -67,6 +67,28 @@ function renderHighlightedContext(context: string, symbol: string): React.ReactN
 function renderDefinitionCard(activeMatch: ActiveVariableMatch | null): React.ReactNode {
   if (!activeMatch) return null
 
+  if (activeMatch.matchType === 'reference') {
+    const { reference } = activeMatch
+    return (
+      <div className="definition-card" data-testid="definition-card" data-kind="reference">
+        <div className="def-meta-row">
+          <span className="def-kind-badge def-kind-reference">Reference</span>
+          <span className="def-page-badge">Page {reference.page}</span>
+        </div>
+
+        <div className="def-header">
+          <span className="def-symbol def-symbol-reference" data-testid="def-symbol">
+            [{reference.number}]
+          </span>
+        </div>
+
+        <p className="def-reference-text" data-testid="def-reference-text">
+          {reference.text}
+        </p>
+      </div>
+    )
+  }
+
   if (activeMatch.matchType === 'equation') {
     const { equation } = activeMatch
     return (

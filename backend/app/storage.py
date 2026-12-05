@@ -67,14 +67,15 @@ class PaperStorage:
                     variable_count INTEGER NOT NULL DEFAULT 0,
                     function_count INTEGER NOT NULL DEFAULT 0,
                     equation_count INTEGER NOT NULL DEFAULT 0,
+                    reference_count INTEGER NOT NULL DEFAULT 0,
                     notes_json TEXT NOT NULL DEFAULT '{"notes": []}',
-                    version TEXT NOT NULL DEFAULT '0.9.0',
+                    version TEXT NOT NULL DEFAULT '0.10.0',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
-            # Lightweight migration for existing databases created before v0.7.0
+            # Lightweight migrations for existing databases
             cols = {
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(papers)").fetchall()
@@ -82,6 +83,10 @@ class PaperStorage:
             if "notes_json" not in cols:
                 conn.execute(
                     """ALTER TABLE papers ADD COLUMN notes_json TEXT NOT NULL DEFAULT '{"notes": []}'"""
+                )
+            if "reference_count" not in cols:
+                conn.execute(
+                    "ALTER TABLE papers ADD COLUMN reference_count INTEGER NOT NULL DEFAULT 0"
                 )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_papers_source ON papers(source)"
@@ -108,6 +113,7 @@ class PaperStorage:
             "variable_count": row["variable_count"],
             "function_count": row["function_count"],
             "equation_count": row["equation_count"],
+            "reference_count": row["reference_count"] if "reference_count" in row.keys() else 0,
             "version": row["version"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -132,9 +138,11 @@ class PaperStorage:
             "definitions": ann.get("definitions", {}),
             "equations": ann.get("equations", {}),
             "sections": ann.get("sections", []),
+            "references": ann.get("references", {}),
             "variable_count": row["variable_count"],
             "function_count": row["function_count"],
             "equation_count": row["equation_count"],
+            "reference_count": len(ann.get("references", {})) if isinstance(ann.get("references"), dict) else (row["reference_count"] if "reference_count" in row.keys() else 0),
             "pdf_url": f"/api/papers/{row['paper_id']}/pdf",
             "cached": cached,
             "updated_at": row["updated_at"],
@@ -220,9 +228,11 @@ class PaperStorage:
         definitions: dict[str, Any],
         equations: dict[str, Any],
         sections: list[dict[str, Any]],
+        references: dict[str, Any],
         variable_count: int,
         function_count: int,
         equation_count: int,
+        reference_count: int,
         version: str,
     ) -> dict[str, Any]:
         content_hash = self.compute_hash(pdf_bytes)
@@ -249,6 +259,7 @@ class PaperStorage:
             "definitions": definitions,
             "equations": equations,
             "sections": sections,
+            "references": references,
             "pages": pages,
         }
         annotations_str = json.dumps(annotations_doc, ensure_ascii=False, indent=2)
@@ -261,9 +272,9 @@ class PaperStorage:
                 INSERT INTO papers (
                     paper_id, source, source_type, title, num_pages, content_hash,
                     pdf_path, annotations_path, annotations_json,
-                    variable_count, function_count, equation_count,
+                    variable_count, function_count, equation_count, reference_count,
                     version, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(paper_id) DO UPDATE SET
                     source = excluded.source,
                     source_type = excluded.source_type,
@@ -275,6 +286,7 @@ class PaperStorage:
                     variable_count = excluded.variable_count,
                     function_count = excluded.function_count,
                     equation_count = excluded.equation_count,
+                    reference_count = excluded.reference_count,
                     version = excluded.version,
                     updated_at = excluded.updated_at
                 """,
@@ -291,6 +303,7 @@ class PaperStorage:
                     variable_count,
                     function_count,
                     equation_count,
+                    reference_count,
                     version,
                     created_at,
                     now,
@@ -308,9 +321,11 @@ class PaperStorage:
             "definitions": definitions,
             "equations": equations,
             "sections": sections,
+            "references": references,
             "variable_count": variable_count,
             "function_count": function_count,
             "equation_count": equation_count,
+            "reference_count": reference_count,
             "pdf_url": f"/api/papers/{paper_id}/pdf",
             "cached": False,
             "updated_at": now,

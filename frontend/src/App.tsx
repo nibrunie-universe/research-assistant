@@ -398,7 +398,12 @@ export const App: React.FC = () => {
   const handleTokenHover = useCallback(
     (token: PaperToken) => {
       if (!paper) return
-      const match = lookupPriorDefinition(token, paper.definitions, paper.equations)
+      const match = lookupPriorDefinition(
+        token,
+        paper.definitions,
+        paper.equations,
+        paper.references,
+      )
       setActiveMatch(match)
     },
     [paper],
@@ -411,22 +416,35 @@ export const App: React.FC = () => {
   const handleTokenClick = useCallback(
     (token: PaperToken) => {
       if (!paper) return
-      const match = lookupPriorDefinition(token, paper.definitions, paper.equations)
+      const match = lookupPriorDefinition(
+        token,
+        paper.definitions,
+        paper.equations,
+        paper.references,
+      )
       if (!match) return
 
       const container = mainFrameRef.current
       if (!container) return
 
       const targetTokenIndex =
-        match.matchType === 'equation'
-          ? match.equation.token_index
-          : match.primary.token_index
+        match.matchType === 'reference'
+          ? match.reference.token_index
+          : match.matchType === 'equation'
+            ? match.equation.token_index
+            : match.primary.token_index
       const targetPage =
-        match.matchType === 'equation' ? match.equation.page : match.primary.page
+        match.matchType === 'reference'
+          ? match.reference.page
+          : match.matchType === 'equation'
+            ? match.equation.page
+            : match.primary.page
       const label =
-        match.matchType === 'equation'
-          ? `Eq. (${match.equation.number})`
-          : match.symbol
+        match.matchType === 'reference'
+          ? `Ref. [${match.reference.number}]`
+          : match.matchType === 'equation'
+            ? `Eq. (${match.equation.number})`
+            : match.symbol
 
       const origin: JumpOrigin = {
         scrollTop: container.scrollTop,

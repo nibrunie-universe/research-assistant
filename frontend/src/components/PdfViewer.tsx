@@ -89,9 +89,11 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
 
   const hoveredIndex = activeMatch?.hoveredToken.index ?? -1
   const hoveredJumpTitle = activeMatch
-    ? activeMatch.matchType === 'equation'
-      ? `Click to jump to Eq. (${activeMatch.equation.number}) on page ${activeMatch.equation.page}`
-      : `Click to jump to definition on page ${activeMatch.primary.page}`
+    ? activeMatch.matchType === 'reference'
+      ? `Click to jump to Ref. [${activeMatch.reference.number}] on page ${activeMatch.reference.page}`
+      : activeMatch.matchType === 'equation'
+        ? `Click to jump to Eq. (${activeMatch.equation.number}) on page ${activeMatch.equation.page}`
+        : `Click to jump to definition on page ${activeMatch.primary.page}`
     : undefined
 
   return (

@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.9.0'
+export const APP_VERSION = '0.10.0'
 
 export interface PaperToken {
   index: number
@@ -11,6 +11,7 @@ export interface PaperToken {
   y1: number
   is_math_font: boolean
   eq_ref?: string
+  cite_ref?: string
 }
 
 export interface PaperPage {
@@ -41,6 +42,13 @@ export interface EquationDefinition {
   context: string
 }
 
+export interface ReferenceEntry {
+  number: string
+  text: string
+  page: number
+  token_index: number
+}
+
 export interface PaperSummary {
   paper_id: string
   source: string
@@ -50,6 +58,7 @@ export interface PaperSummary {
   variable_count: number
   function_count: number
   equation_count: number
+  reference_count?: number
   version: string
   created_at: string
   updated_at: string
@@ -93,9 +102,11 @@ export interface IndexedPaper {
   definitions: Record<string, VariableDefinition[]>
   equations: Record<string, EquationDefinition>
   sections: PaperSection[]
+  references?: Record<string, ReferenceEntry>
   variable_count: number
   function_count: number
   equation_count: number
+  reference_count?: number
   pdf_url: string
   cached?: boolean
   updated_at?: string
@@ -116,7 +127,13 @@ export interface ActiveEquationMatch {
   equation: EquationDefinition
 }
 
-export type ActiveVariableMatch = ActiveSymbolMatch | ActiveEquationMatch
+export interface ActiveReferenceMatch {
+  matchType: 'reference'
+  hoveredToken: PaperToken
+  reference: ReferenceEntry
+}
+
+export type ActiveVariableMatch = ActiveSymbolMatch | ActiveEquationMatch | ActiveReferenceMatch
 
 export interface JumpOrigin {
   scrollTop: number

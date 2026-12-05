@@ -2,21 +2,38 @@ import type {
   ActiveVariableMatch,
   EquationDefinition,
   PaperToken,
+  ReferenceEntry,
   VariableDefinition,
 } from '../types'
 
 /**
- * Look up a previously defined equation, function, or variable for the hovered token.
+ * Look up a bibliographic reference, previously defined equation, function,
+ * or variable for the hovered token.
  *
- * Returns a match ONLY if the definition appeared strictly BEFORE the hovered
- * token in reading order (`def.token_index < token.index`).
+ * - Bibliographic references (`[n]`) resolve from the paper's References section
+ *   anywhere in the body (except on the reference label itself).
+ * - Equations, functions, and variables resolve ONLY when defined strictly BEFORE
+ *   the hovered token in reading order (`def.token_index < token.index`).
  */
 export function lookupPriorDefinition(
   token: PaperToken,
   definitions: Record<string, VariableDefinition[]>,
   equations: Record<string, EquationDefinition> = {},
+  references: Record<string, ReferenceEntry> = {},
 ): ActiveVariableMatch | null {
-  // 1. Check equation reference first (e.g., hovering "Eq." or "2" in "Eq. (2)")
+  // 1. Check bibliographic citation reference (e.g. hovering "3" in "[3]" or "[1, 3]")
+  if (token.cite_ref) {
+    const ref = references[token.cite_ref]
+    if (ref && Math.abs(token.index - ref.token_index) > 1) {
+      return {
+        matchType: 'reference',
+        hoveredToken: token,
+        reference: ref,
+      }
+    }
+  }
+
+  // 2. Check equation reference (e.g., hovering "Eq." or "2" in "Eq. (2)" or "(1.2)")
   if (token.eq_ref) {
     const eq = equations[token.eq_ref]
     if (eq && eq.token_index < token.index) {
@@ -28,7 +45,7 @@ export function lookupPriorDefinition(
     }
   }
 
-  // 2. Check variables and functions (exact symbol, then base symbol of subscript)
+  // 3. Check variables and functions (exact symbol, then base symbol of subscript)
   const candidates: string[] = [token.normalized]
   if (token.normalized.includes('_')) {
     const base = token.normalized.split('_')[0]

@@ -34,7 +34,7 @@ from .sample_pdf import get_sample_pdf_bytes
 from .storage import PaperStorage
 
 
-APP_VERSION = "0.9.0"
+APP_VERSION = "0.10.0"
 MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB limit
 SAMPLE_SOURCE = "sample:adaptive-temperature-scaling"
 
@@ -84,9 +84,11 @@ def _parse_and_store_paper(
         definitions=indexed["definitions"],
         equations=indexed["equations"],
         sections=indexed["sections"],
+        references=indexed["references"],
         variable_count=indexed["variable_count"],
         function_count=indexed["function_count"],
         equation_count=indexed["equation_count"],
+        reference_count=indexed["reference_count"],
         version=APP_VERSION,
     )
 
@@ -181,7 +183,7 @@ async def fetch_paper_from_url(req: UrlRequest) -> dict[str, Any]:
             return cached
 
     headers = {
-        "User-Agent": "ResearchAssistant/0.9.0 (Scientific PDF Reader)",
+        "User-Agent": "ResearchAssistant/0.10.0 (Scientific PDF Reader)",
         "Accept": "application/pdf,*/*;q=0.8",
     }
     try:

@@ -438,4 +438,30 @@ def test_paper_sections_and_notes_sqlite_json_io(tmp_path, monkeypatch) -> None:
     assert r_get.json()["notes"][2]["content"] == "Imported note from external JSON file."
 
 
+def test_bibliographic_references_and_citation_tokens() -> None:
+    """Verify [n] citation token tagging and References section extraction."""
+    pdf_bytes = get_sample_pdf_bytes()
+    parsed = parse_pdf(pdf_bytes)
+    indexed = index_paper(parsed["full_text"], parsed["char_spans"])
+
+    refs = indexed["references"]
+    assert indexed["reference_count"] == 3
+    assert "1" in refs and "Vaswani" in refs["1"]["text"]
+    assert "2" in refs and "Longformer" in refs["2"]["text"]
+    assert "3" in refs and "Nesterov" in refs["3"]["text"]
+
+    # Verify body citation tokens [1], [1, 2], [3] are tagged with cite_ref
+    cite_tokens = [
+        t for p in parsed["pages"] for t in p["tokens"] if t.get("cite_ref") is not None
+    ]
+    cited_nums = {t["cite_ref"] for t in cite_tokens}
+    assert {"1", "2", "3"}.issubset(cited_nums)
+    # At least one citation token for each reference appears BEFORE the References entry
+    for num in ("1", "2", "3"):
+        assert any(
+            t["cite_ref"] == num and t["index"] < refs[num]["token_index"]
+            for t in cite_tokens
+        )
+
+
 

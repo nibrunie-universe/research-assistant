@@ -93,8 +93,8 @@ _SAMPLE_HTML = """
 
   <h2>2. Scaled Dot-Product Attention</h2>
   <p>
-    Given the input matrix <i>X</i>, each attention head computes queries (<i>Q</i>), keys (<i>K</i>),
-    and values (<i>V</i>) via linear projections:
+    Following the standard transformer formulation [1], given the input matrix <i>X</i>, each attention
+    head computes queries (<i>Q</i>), keys (<i>K</i>), and values (<i>V</i>) via linear projections:
   </p>
   <div class="eq">
     <i>Q</i> = <i>X</i> <i>W<sub>Q</sub></i> , &nbsp;&nbsp;
@@ -169,12 +169,17 @@ _SAMPLE_HTML = """
   </p>
   <p>
     Across all benchmarks, adaptive scaling of <i>τ</i> reduces perplexity by 6.4% relative to
-    fixed-temperature baselines while keeping the cross-entropy loss <i>L<sub>ce</sub></i> stable
+    fixed-temperature baselines [1, 2] while keeping the cross-entropy loss <i>L<sub>ce</sub></i> stable
     throughout all <i>T</i> iterations. Furthermore, inspecting <i>θ<sub>t</sub></i> confirms that
-    gradients remain well-conditioned under variance bound <i>σ</i> and smoothness constant <i>β</i>,
+    gradients remain well-conditioned under variance bound <i>σ</i> and smoothness constant <i>β</i> [3],
     validating our theoretical analysis for both <i>Q</i>, <i>K</i>, <i>V</i> projections and the
     overall loss <i>J</i>.
   </p>
+
+  <h2>References</h2>
+  <p>[1] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez, L. Kaiser, and I. Polosukhin. Attention Is All You Need. Advances in Neural Information Processing Systems (NeurIPS), 2017.</p>
+  <p>[2] I. Beltagy, M. E. Peters, and A. Cohan. Longformer: The Long-Document Transformer. arXiv preprint arXiv:2004.05150, 2020.</p>
+  <p>[3] Y. Nesterov. Introductory Lectures on Convex Optimization: A Basic Course. Springer Science &amp; Business Media, 2004.</p>
 </body>
 </html>
 """

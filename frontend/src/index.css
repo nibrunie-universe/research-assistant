@@ -1073,6 +1073,11 @@ button.note-section-linked:hover {
   color: #b45309;
 }
 
+.def-kind-reference {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .def-eq-ref-badge {
   font-size: 11.5px;
   font-weight: 600;
@@ -1087,6 +1092,20 @@ button.note-section-linked:hover {
   font-size: 19px;
   color: #b45309;
   background: #fef3c7;
+}
+
+.def-symbol-reference {
+  font-style: normal;
+  font-size: 18px;
+  color: #0369a1;
+  background: #e0f2fe;
+}
+
+.def-reference-text {
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--text-primary);
+  margin: 0;
 }
 
 .def-formula-box {

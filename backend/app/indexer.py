@@ -926,14 +926,120 @@ def index_sections(
     return sections
 
 
+_REFERENCES_HEADER_RE = re.compile(
+    r"^\s*(?:\d{1,2}\.?\s+)?(?:REFERENCES|References|BIBLIOGRAPHY|Bibliography|Works Cited)\s*\.?\s*$",
+)
+_REF_BRACKET_START_RE = re.compile(r"^\s*\[\s*(\d{1,3})\s*\]\s*(.*)$")
+_REF_NUM_START_RE = re.compile(r"^\s*(\d{1,3})\.\s+([A-Z].+)$")
+
+
+def _clean_reference_text(raw: str) -> str:
+    txt = re.sub(r"\s+", " ", raw).strip()
+    # Re-join hyphenated line wraps ("floating - point" -> "floating-point")
+    txt = re.sub(r"([A-Za-z])\s*-\s*([A-Za-z])", r"\1-\2", txt)
+    txt = re.sub(r"\s+([,.;:)])", r"\1", txt)
+    txt = re.sub(r"([(])\s+", r"\1", txt)
+    return txt.strip()
+
+
+def index_references(
+    full_text: str,
+    char_spans: list[tuple[int, int, int, int]],
+) -> dict[str, dict[str, Any]]:
+    """Extract numbered bibliographic references from the paper's References section.
+
+    Returns a dict mapping reference number string (e.g. "1", "3") to:
+      { number, text, page, token_index }
+    """
+    span_starts = [s[0] for s in char_spans]
+    lines: list[tuple[str, int]] = []
+    pos = 0
+    for raw_line in full_text.splitlines(keepends=True):
+        lines.append((raw_line.rstrip("\r\n"), pos))
+        pos += len(raw_line)
+
+    # Locate the last "References" / "Bibliography" heading line
+    ref_header_idx: int | None = None
+    for idx, (line_text, _l_pos) in enumerate(lines):
+        if _REFERENCES_HEADER_RE.match(line_text):
+            ref_header_idx = idx
+
+    if ref_header_idx is None:
+        return {}
+
+    references: dict[str, dict[str, Any]] = {}
+    cur_num: str | None = None
+    cur_pos: int = 0
+    cur_parts: list[str] = []
+
+    def flush_ref() -> None:
+        nonlocal cur_num, cur_pos, cur_parts
+        if cur_num is None:
+            return
+        text = _clean_reference_text(" ".join(cur_parts))
+        if len(text) >= 8 and cur_num not in references:
+            tok_idx, page = _lookup_token_at_char(cur_pos, span_starts, char_spans)
+            references[cur_num] = {
+                "number": cur_num,
+                "text": text,
+                "page": page,
+                "token_index": tok_idx,
+            }
+        cur_num = None
+        cur_parts = []
+
+    # Detect whether entries use "[1]" style or "1." style
+    tail_lines = lines[ref_header_idx + 1 :]
+    has_bracket_refs = any(_REF_BRACKET_START_RE.match(lt) for lt, _ in tail_lines)
+
+    for line_text, l_pos in tail_lines:
+        stripped = line_text.strip()
+        if not stripped:
+            continue
+        # Stop if an Appendix section begins after References
+        if re.match(r"^\s*(?:Appendix|APPENDIX)\b", stripped):
+            flush_ref()
+            break
+        # Skip standalone page numbers / running headers inside bibliography
+        if re.match(r"^\d{1,3}$", stripped):
+            continue
+
+        m_br = _REF_BRACKET_START_RE.match(stripped)
+        if m_br:
+            flush_ref()
+            cur_num = m_br.group(1)
+            cur_pos = l_pos
+            rest = m_br.group(2).strip()
+            cur_parts = [rest] if rest else []
+            continue
+
+        if not has_bracket_refs:
+            m_num = _REF_NUM_START_RE.match(stripped)
+            if m_num:
+                flush_ref()
+                cur_num = m_num.group(1)
+                cur_pos = l_pos
+                cur_parts = [m_num.group(2).strip()]
+                continue
+
+        if cur_num is not None:
+            # Avoid absorbing unrelated trailing lines beyond a reasonable length
+            if len(" ".join(cur_parts)) < 600:
+                cur_parts.append(stripped)
+
+    flush_ref()
+    return references
+
+
 def index_paper(
     full_text: str,
     char_spans: list[tuple[int, int, int, int]],
 ) -> dict[str, Any]:
-    """Index variables, functions, numbered equations, and sections in a parsed scientific paper."""
+    """Index variables, functions, numbered equations, sections, and references."""
     definitions = index_variables(full_text, char_spans)
     equations = index_equations(full_text, char_spans)
     sections = index_sections(full_text, char_spans)
+    references = index_references(full_text, char_spans)
 
     # Also extract any ":=" variable/function definitions from assembled multi-line equations
     for eq_num, eq in equations.items():
@@ -980,7 +1086,9 @@ def index_paper(
         "definitions": definitions,
         "equations": equations,
         "sections": sections,
+        "references": references,
         "variable_count": len(variable_syms),
         "function_count": len(function_syms),
         "equation_count": len(equations),
+        "reference_count": len(references),
     }

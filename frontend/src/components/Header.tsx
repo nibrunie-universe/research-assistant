@@ -299,9 +299,12 @@ export const Header: React.FC<HeaderProps> = ({
           <>
             <span
               className="index-badge"
-              title="Variables, functions, and equations indexed across this paper"
+              title="Variables, functions, equations, and references indexed across this paper"
             >
               {paper.variable_count} vars · {paper.function_count} funcs · {paper.equation_count} eqs
+              {typeof paper.reference_count === 'number' && paper.reference_count > 0
+                ? ` · ${paper.reference_count} refs`
+                : ''}
             </span>
 
             <div className="zoom-controls" aria-label="Zoom controls">

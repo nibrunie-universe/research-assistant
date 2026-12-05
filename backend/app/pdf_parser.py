@@ -80,6 +80,7 @@ class Token:
     font_size: float
     line_id: int
     eq_ref: str | None = None
+    cite_ref: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -95,6 +96,8 @@ class Token:
         }
         if self.eq_ref is not None:
             d["eq_ref"] = self.eq_ref
+        if self.cite_ref is not None:
+            d["cite_ref"] = self.cite_ref
         return d
 
 
@@ -352,8 +355,13 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                 for line in block.get("lines", []):
                     line_counter += 1
                     pieces = _extract_pieces_from_line(line, line_counter)
+                    bracket_depth = 0
                     for idx_p, piece in enumerate(pieces):
                         if piece.is_punct:
+                            if piece.text == "[":
+                                bracket_depth += 1
+                            elif piece.text == "]" and bracket_depth > 0:
+                                bracket_depth -= 1
                             # Glue ":=" together when ":" is immediately followed by "="
                             if piece.text == "=" and cur_offset > 0 and text_parts[-1] == ":":
                                 emit_str("=")
@@ -379,6 +387,13 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                         next_is_rparen = idx_p + 1 < len(pieces) and pieces[idx_p + 1].is_punct and pieces[idx_p + 1].text == ")"
                         in_parens = prev_is_lparen and next_is_rparen
 
+                        # Check if this token is a numeric citation inside square brackets like "[3]" or "[4, 5]"
+                        cite_num = (
+                            norm
+                            if bracket_depth > 0 and re.match(r"^\d{1,3}$", norm)
+                            else None
+                        )
+
                         if cur_offset > 0 and not text_parts[-1].endswith((" ", "\n", "(", "[", "{")):
                             emit_str(" ")
                         c_start = emit_str(piece.text)
@@ -401,6 +416,7 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                                 if in_parens and re.match(r"^\d{1,3}\.\d{1,2}[a-z]?$", norm)
                                 else None
                             ),
+                            cite_ref=cite_num,
                         )
                         page_tokens.append(tok)
                         all_tokens.append(tok)
