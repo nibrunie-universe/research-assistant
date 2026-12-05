@@ -82,7 +82,7 @@ export const App: React.FC = () => {
   const handleTokenHover = useCallback(
     (token: PaperToken) => {
       if (!paper) return
-      const match = lookupPriorDefinition(token, paper.definitions)
+      const match = lookupPriorDefinition(token, paper.definitions, paper.equations)
       setActiveMatch(match)
     },
     [paper],

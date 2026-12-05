@@ -1,3 +1,5 @@
+export const APP_VERSION = '0.2.0'
+
 export interface PaperToken {
   index: number
   page: number
@@ -8,6 +10,7 @@ export interface PaperToken {
   x1: number
   y1: number
   is_math_font: boolean
+  eq_ref?: string
 }
 
 export interface PaperPage {
@@ -24,23 +27,49 @@ export interface VariableDefinition {
   page: number
   token_index: number
   require_math_context: boolean
+  kind?: 'variable' | 'function'
+  signature?: string
+  formula?: string
+  equation_number?: string
+}
+
+export interface EquationDefinition {
+  number: string
+  formula: string
+  page: number
+  token_index: number
+  context: string
 }
 
 export interface IndexedPaper {
   paper_id: string
+  version?: string
   title: string
   num_pages: number
   pages: PaperPage[]
   definitions: Record<string, VariableDefinition[]>
+  equations: Record<string, EquationDefinition>
   variable_count: number
+  function_count: number
+  equation_count: number
   pdf_url: string
 }
 
-export interface ActiveVariableMatch {
+export interface ActiveSymbolMatch {
+  matchType: 'variable' | 'function'
   symbol: string
   hoveredToken: PaperToken
   primary: VariableDefinition
+  formulaEntry?: VariableDefinition
   additional: VariableDefinition[]
 }
+
+export interface ActiveEquationMatch {
+  matchType: 'equation'
+  hoveredToken: PaperToken
+  equation: EquationDefinition
+}
+
+export type ActiveVariableMatch = ActiveSymbolMatch | ActiveEquationMatch
 
 export type PanelSide = 'left' | 'right'

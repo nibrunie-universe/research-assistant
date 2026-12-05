@@ -6,8 +6,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.indexer import index_variables, is_valid_variable
-from app.main import app, normalize_paper_url
+from app.indexer import index_paper, index_variables, is_valid_variable
+from app.main import APP_VERSION, app, normalize_paper_url
 from app.pdf_parser import parse_pdf
 from app.sample_pdf import get_sample_pdf_bytes
 
@@ -88,18 +88,59 @@ def test_normalize_paper_url() -> None:
     )
 
 
+def test_equation_and_function_indexing() -> None:
+    pdf_bytes = get_sample_pdf_bytes()
+    parsed = parse_pdf(pdf_bytes)
+    indexed = index_paper(parsed["full_text"], parsed["char_spans"])
+
+    # Equations 1..5 extracted with formulas
+    eqs = indexed["equations"]
+    assert indexed["equation_count"] == 5
+    for num in ("1", "2", "3", "4", "5"):
+        assert num in eqs
+        assert eqs[num]["formula"]
+    assert "Score" in eqs["2"]["formula"]
+    assert "softmax" in eqs["3"]["formula"]
+    assert "L_ce" in eqs["4"]["formula"]
+
+    # Functions extracted with signature and formula
+    defs = indexed["definitions"]
+    assert indexed["function_count"] >= 2
+    assert "Score" in defs
+    score_funcs = [e for e in defs["Score"] if e.get("kind") == "function"]
+    assert score_funcs and score_funcs[0]["signature"] == "Score(Q, K)"
+    assert score_funcs[0]["equation_number"] == "2"
+
+    j_funcs = [e for e in defs["J"] if e.get("kind") == "function"]
+    assert j_funcs and j_funcs[0]["signature"] == "J(θ)"
+    assert j_funcs[0]["equation_number"] == "4"
+
+    # Equation reference tokens tagged and strictly after the referenced equation
+    eq_refs = [
+        t for p in parsed["pages"] for t in p["tokens"] if t.get("eq_ref") is not None
+    ]
+    assert len(eq_refs) >= 8
+    for tok in eq_refs:
+        ref_num = tok["eq_ref"]
+        assert ref_num in eqs
+        assert eqs[ref_num]["token_index"] < tok["index"]
+
+
 def test_api_sample_upload_and_pdf_streaming() -> None:
-    # Health check
+    # Health check includes version
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json() == {"status": "ok"}
+    assert r_health.json() == {"status": "ok", "version": APP_VERSION}
 
     # Load sample paper
     r_sample = client.post("/api/papers/sample")
     assert r_sample.status_code == 200
     data = r_sample.json()
+    assert data["version"] == APP_VERSION
     assert data["num_pages"] == 2
     assert data["variable_count"] >= 20
+    assert data["function_count"] >= 2
+    assert data["equation_count"] == 5
     paper_id = data["paper_id"]
 
     # Fetch PDF bytes

@@ -1,22 +1,35 @@
-import type { ActiveVariableMatch, PaperToken, VariableDefinition } from '../types'
+import type {
+  ActiveVariableMatch,
+  EquationDefinition,
+  PaperToken,
+  VariableDefinition,
+} from '../types'
 
 /**
- * Look up a previously defined variable for the hovered token.
+ * Look up a previously defined equation, function, or variable for the hovered token.
  *
- * Returns a match ONLY if:
- * 1. The token matches an indexed variable symbol (exact or base symbol of a subscript),
- * 2. There is at least one definition strictly BEFORE this token in the paper
- *    (`def.token_index < token.index`), and
- * 3. If the symbol is ambiguous in English prose (e.g. "a", "I"), the hovered
- *    token is rendered in a math/italic font.
+ * Returns a match ONLY if the definition appeared strictly BEFORE the hovered
+ * token in reading order (`def.token_index < token.index`).
  */
 export function lookupPriorDefinition(
   token: PaperToken,
   definitions: Record<string, VariableDefinition[]>,
+  equations: Record<string, EquationDefinition> = {},
 ): ActiveVariableMatch | null {
+  // 1. Check equation reference first (e.g., hovering "Eq." or "2" in "Eq. (2)")
+  if (token.eq_ref) {
+    const eq = equations[token.eq_ref]
+    if (eq && eq.token_index < token.index) {
+      return {
+        matchType: 'equation',
+        hoveredToken: token,
+        equation: eq,
+      }
+    }
+  }
+
+  // 2. Check variables and functions (exact symbol, then base symbol of subscript)
   const candidates: string[] = [token.normalized]
-  // Fallback: if hovering a subscripted token like x_i that wasn't separately defined,
-  // check if its base symbol x was defined previously.
   if (token.normalized.includes('_')) {
     const base = token.normalized.split('_')[0]
     if (base) candidates.push(base)
@@ -26,7 +39,6 @@ export function lookupPriorDefinition(
     const entries = definitions[sym]
     if (!entries || entries.length === 0) continue
 
-    // Strictly prior definitions in reading order
     const prior = entries.filter((d) => {
       if (d.token_index >= token.index) return false
       if (d.require_math_context && !token.is_math_font) return false
@@ -34,21 +46,29 @@ export function lookupPriorDefinition(
     })
 
     if (prior.length > 0) {
-      // Earliest prior definition is typically the canonical introduction
+      const funcEntry = prior.find((d) => d.kind === 'function')
       const primary = prior[0]
+      const isFunction = Boolean(funcEntry)
+
       const seen = new Set<string>([primary.definition.toLowerCase()])
+      if (funcEntry?.formula) seen.add(funcEntry.formula.toLowerCase())
+
       const additional: VariableDefinition[] = []
-      for (const entry of prior.slice(1)) {
+      for (const entry of prior) {
+        if (entry === primary || entry === funcEntry) continue
         const key = entry.definition.toLowerCase()
         if (!seen.has(key)) {
           seen.add(key)
           additional.push(entry)
         }
       }
+
       return {
+        matchType: isFunction ? 'function' : 'variable',
         symbol: sym,
         hoveredToken: token,
         primary,
+        formulaEntry: funcEntry,
         additional: additional.slice(0, 2),
       }
     }

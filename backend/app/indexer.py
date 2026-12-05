@@ -159,16 +159,28 @@ class DefinitionEntry:
     token_index: int
     require_math_context: bool
     confidence: float
+    kind: str = "variable"  # "variable" | "function"
+    signature: str | None = None
+    formula: str | None = None
+    equation_number: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "symbol": self.symbol,
             "definition": self.definition,
             "context": self.context,
             "page": self.page,
             "token_index": self.token_index,
             "require_math_context": self.require_math_context,
+            "kind": self.kind,
         }
+        if self.signature:
+            d["signature"] = self.signature
+        if self.formula:
+            d["formula"] = self.formula
+        if self.equation_number:
+            d["equation_number"] = self.equation_number
+        return d
 
 
 def _split_sentences_with_offsets(full_text: str) -> list[tuple[str, int, int]]:
@@ -336,6 +348,145 @@ _TABLE_DEF_RE = re.compile(
     rf"^\s*({EXPLICIT_SYM_PAT})\s*(?::|—)\s*([A-Za-z][^.;\n]{{3,100}})$",
 )
 
+# 8. Function definition patterns
+# Named or symbolic function identifier: e.g. f, g, J, H, L_ce, Score, Attention, Softmax, LayerNorm
+_FUNC_NAME_PAT = rf"(?:{_SYM_SUB}|[A-Z][A-Za-z0-9]{{1,18}}|[A-Za-z{GREEK_CHARS}])"
+_FUNC_ARGS_PAT = rf"[A-Za-z0-9{GREEK_CHARS}_,\s·⋅\-\']{{1,36}}"
+
+# Explicit function equation: "J(θ) = L_ce(θ) + λ H(A)" or "Score(Q, K) := Q K^T / √d_k"
+_FUNC_EQ_RE = re.compile(
+    rf"(?:^|[\s,;])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)\s*(=|:=|≜|≡)\s*([^\n.;]{{2,140}})",
+)
+
+# Prose function definition: "the function Score(Q, K) computes ..." / "Let f(x) denote ..."
+_FUNC_PROSE_RE = re.compile(
+    rf"(?:^|[\s,;])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)\s+"
+    rf"(?:computes?|maps?|returns?|measures?|outputs?|evaluates?|gives?|defines?|denotes?|represents?|is defined as|is)\s+([^.;]{{4,140}})",
+    re.IGNORECASE,
+)
+
+# Numbered display equation on a line: "... = ... (2)"
+_NUMBERED_EQ_LINE_RE = re.compile(
+    r"^\s*(.+?(?:=|:=|≜|≡|≤|≥|≈).+?)\s*\(\s*(\d{1,3}(?:\.\d{1,2})?[a-z]?)\s*\)\s*$",
+)
+
+# Standalone equation number on its own line immediately following an equation line: "(2)"
+_STANDALONE_EQ_NUM_RE = re.compile(
+    r"^\s*\(\s*(\d{1,3}(?:\.\d{1,2})?[a-z]?)\s*\)\s*$",
+)
+
+_FUNC_STRUCTURAL_BLOCK = {
+    "eq", "eqs", "equation", "equations", "fig", "figure", "table", "section",
+    "theorem", "lemma", "corollary", "proposition", "definition", "algorithm",
+    "appendix", "chapter", "case", "where", "when", "while", "with", "the",
+    "given", "using", "after", "before", "under", "since", "because", "although",
+    "if", "for", "and", "or", "not", "by", "in", "of", "to", "as", "at", "on",
+    "let", "we", "our", "this", "that", "these", "those", "here", "there",
+    "queries", "keys", "values", "notice", "assuming", "across", "during",
+    "each", "both", "all", "some", "many", "most", "such", "from", "into",
+}
+
+
+def is_valid_function_name(name: str) -> bool:
+    s = name.strip()
+    if not s or len(s) > 20:
+        return False
+    if s.isdigit():
+        return False
+    if s.lower() in _FUNC_STRUCTURAL_BLOCK:
+        return False
+    # Lowercase multi-char words must not be common English stopwords
+    if len(s) > 1 and s.islower() and s in STOPWORDS:
+        return False
+    return bool(re.match(rf"^{_FUNC_NAME_PAT}$", s))
+
+
+def _looks_like_math_args(args: str) -> bool:
+    """Verify parenthesized arguments look like math parameters (e.g. 'θ', 'Q, K', 'x, y')."""
+    parts = [p.strip() for p in args.split(",") if p.strip()]
+    if not parts or len(parts) > 6:
+        return False
+    for p in parts:
+        # Each arg should be short (<= 12 chars) and not a multi-word English phrase
+        if len(p) > 12 or len(p.split()) > 2:
+            return False
+        if p.lower() in {"the", "and", "for", "with", "from", "that", "this", "which"}:
+            return False
+    return True
+
+
+def _clean_formula(expr: str) -> str:
+    f = re.sub(r"\s+", " ", expr).strip()
+    f = f.rstrip(" ,;.")
+    return f
+
+
+def index_equations(
+    full_text: str,
+    char_spans: list[tuple[int, int, int, int]],
+) -> dict[str, dict[str, Any]]:
+    """Extract numbered equations from the paper ordered by position.
+
+    Returns a dict mapping equation number string (e.g. "1", "2") to:
+      { number, formula, page, token_index, context }
+    """
+    span_starts = [s[0] for s in char_spans]
+    equations: dict[str, dict[str, Any]] = {}
+
+    # Split full_text into lines preserving exact character offsets
+    lines: list[tuple[str, int, int]] = []
+    pos = 0
+    for raw_line in full_text.splitlines(keepends=True):
+        stripped = raw_line.rstrip("\r\n")
+        lines.append((stripped, pos, pos + len(stripped)))
+        pos += len(raw_line)
+
+    n_lines = len(lines)
+    i = 0
+    while i < n_lines:
+        line_text, l_start, _l_end = lines[i]
+        m = _NUMBERED_EQ_LINE_RE.match(line_text)
+        if m:
+            formula = _clean_formula(m.group(1))
+            eq_num = m.group(2).strip()
+            # Ensure formula is actually mathematical (not a long prose sentence with an '=')
+            if len(formula) <= 180 and eq_num not in equations:
+                tok_idx, page = _lookup_token_at_char(l_start, span_starts, char_spans)
+                equations[eq_num] = {
+                    "number": eq_num,
+                    "formula": formula,
+                    "page": page,
+                    "token_index": tok_idx,
+                    "context": formula,
+                }
+            i += 1
+            continue
+
+        # Handle case where equation is on line i and "(N)" is alone on line i+1
+        if (
+            i + 1 < n_lines
+            and any(op in line_text for op in ("=", ":=", "≜", "≡", "≤", "≥"))
+            and len(line_text.strip()) <= 180
+        ):
+            m_next = _STANDALONE_EQ_NUM_RE.match(lines[i + 1][0])
+            if m_next:
+                formula = _clean_formula(line_text)
+                eq_num = m_next.group(1).strip()
+                if formula and eq_num not in equations:
+                    tok_idx, page = _lookup_token_at_char(l_start, span_starts, char_spans)
+                    equations[eq_num] = {
+                        "number": eq_num,
+                        "formula": formula,
+                        "page": page,
+                        "token_index": tok_idx,
+                        "context": formula,
+                    }
+                i += 2
+                continue
+        i += 1
+
+    return equations
+
 
 def _split_where_clauses(body: str) -> list[tuple[str, int]]:
     """Split a 'where ...' body into sub-clauses on semicolons / ', and ' / ', ' outside parens."""
@@ -412,12 +563,22 @@ def index_variables(
         sym_char_pos: int,
         confidence: float,
         allow_short_caps: bool = False,
+        kind: str = "variable",
+        signature: str | None = None,
+        formula: str | None = None,
+        equation_number: str | None = None,
     ) -> None:
         sym = symbol.strip().rstrip(".,;:")
-        if not is_valid_variable(sym, allow_short_caps=allow_short_caps):
-            return
+        if kind == "function":
+            if not is_valid_function_name(sym):
+                return
+        else:
+            if not is_valid_variable(sym, allow_short_caps=allow_short_caps):
+                return
         defn = _clean_definition(raw_def)
-        if not _is_good_definition(defn, sym):
+        if kind == "variable" and not _is_good_definition(defn, sym):
+            return
+        if kind == "function" and len(defn) < 2:
             return
         tok_idx, page = _lookup_token_at_char(sym_char_pos, span_starts, char_spans)
         key = (sym, sent_start)
@@ -431,6 +592,10 @@ def index_variables(
                 token_index=tok_idx,
                 require_math_context=(sym in MATH_CONTEXT_REQUIRED_SYMBOLS),
                 confidence=confidence,
+                kind=kind,
+                signature=signature,
+                formula=formula,
+                equation_number=equation_number,
             )
 
     for sent, sent_start, _sent_end in sentences:
@@ -521,6 +686,58 @@ def index_variables(
         if m_tab:
             record(m_tab.group(1), m_tab.group(2), sent, sent_start, sent_start + m_tab.start(1), 0.88, allow_short_caps=True)
 
+        # Pattern 8a: Explicit function equation "J(θ) = L_ce(θ) + λ H(A) (3)" or "Score(Q, K) := ..."
+        for m in _FUNC_EQ_RE.finditer(sent):
+            fname = m.group(1).strip()
+            fargs = re.sub(r"\s+", " ", m.group(2).strip())
+            fop = m.group(3).strip()
+            frhs_raw = m.group(4).strip()
+            if not is_valid_function_name(fname) or not _looks_like_math_args(fargs):
+                continue
+            eq_num: str | None = None
+            m_eq_tail = re.search(r"\(\s*(\d{1,3}(?:\.\d{1,2})?[a-z]?)\s*\)\s*$", frhs_raw)
+            if m_eq_tail:
+                eq_num = m_eq_tail.group(1)
+                frhs_raw = frhs_raw[: m_eq_tail.start()].strip()
+            frhs = _clean_formula(frhs_raw)
+            if not frhs or len(frhs) < 2:
+                continue
+            sig = f"{fname}({fargs})"
+            formula = f"{sig} {fop} {frhs}"
+            record(
+                fname,
+                formula,
+                sent,
+                sent_start,
+                sent_start + m.start(1),
+                0.96,
+                kind="function",
+                signature=sig,
+                formula=formula,
+                equation_number=eq_num,
+            )
+
+        # Pattern 8b: Prose function definition "Score(Q, K) computes the scaled similarity"
+        for m in _FUNC_PROSE_RE.finditer(sent):
+            fname = m.group(1).strip()
+            fargs = re.sub(r"\s+", " ", m.group(2).strip())
+            fdesc = m.group(3).strip()
+            if not is_valid_function_name(fname) or not _looks_like_math_args(fargs):
+                continue
+            if not _is_good_definition(fdesc, fname):
+                continue
+            sig = f"{fname}({fargs})"
+            record(
+                fname,
+                fdesc,
+                sent,
+                sent_start,
+                sent_start + m.start(1),
+                0.91,
+                kind="function",
+                signature=sig,
+            )
+
     # Group by symbol, sorted by token_index ascending
     grouped: dict[str, list[DefinitionEntry]] = {}
     for entry in best_per_sent.values():
@@ -532,3 +749,27 @@ def index_variables(
         result[sym] = [e.to_dict() for e in entries]
 
     return result
+
+
+def index_paper(
+    full_text: str,
+    char_spans: list[tuple[int, int, int, int]],
+) -> dict[str, Any]:
+    """Index variables, functions, and numbered equations in a parsed scientific paper."""
+    definitions = index_variables(full_text, char_spans)
+    equations = index_equations(full_text, char_spans)
+
+    function_syms = {
+        sym
+        for sym, entries in definitions.items()
+        if any(e.get("kind") == "function" for e in entries)
+    }
+    variable_syms = set(definitions.keys()) - function_syms
+
+    return {
+        "definitions": definitions,
+        "equations": equations,
+        "variable_count": len(variable_syms),
+        "function_count": len(function_syms),
+        "equation_count": len(equations),
+    }

@@ -76,9 +76,10 @@ class Token:
     is_math_font: bool
     font_size: float
     line_id: int
+    eq_ref: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "index": self.index,
             "page": self.page,
             "text": self.text,
@@ -89,6 +90,9 @@ class Token:
             "y1": round(self.y1, 5),
             "is_math_font": self.is_math_font,
         }
+        if self.eq_ref is not None:
+            d["eq_ref"] = self.eq_ref
+        return d
 
 
 @dataclass
@@ -394,9 +398,29 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                     "page": page_num,
                     "width": width,
                     "height": height,
-                    "tokens": [t.to_dict() for t in page_tokens],
+                    "tokens": page_tokens,
                 }
             )
+
+        # Tag equation references like "Eq. (2)", "Equation 3", "Eqs. (1) and (2)"
+        _eq_num_re = re.compile(r"^\d{1,3}(?:\.\d{1,2})?[a-z]?$")
+        _eq_kw = {"eq", "eqs", "equation", "equations"}
+        n_tok = len(all_tokens)
+        for idx_t, tok in enumerate(all_tokens):
+            low = tok.normalized.lower()
+            if low in _eq_kw and idx_t + 1 < n_tok:
+                nxt = all_tokens[idx_t + 1]
+                if nxt.page == tok.page and _eq_num_re.match(nxt.normalized):
+                    tok.eq_ref = nxt.normalized
+                    nxt.eq_ref = nxt.normalized
+                    if low in {"eqs", "equations"} and idx_t + 3 < n_tok:
+                        mid = all_tokens[idx_t + 2].normalized.lower()
+                        nxt2 = all_tokens[idx_t + 3]
+                        if mid in {"and", "to"} and nxt2.page == tok.page and _eq_num_re.match(nxt2.normalized):
+                            nxt2.eq_ref = nxt2.normalized
+
+        for page_entry in pages_out:
+            page_entry["tokens"] = [t.to_dict() for t in page_entry["tokens"]]
 
         return {
             "title": title,

@@ -78,6 +78,17 @@ body,
   letter-spacing: -0.01em;
 }
 
+.version-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: #f1f5f9;
+  border: 1px solid var(--border-subtle);
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
 .hidden-input {
   display: none;
 }
@@ -455,6 +466,68 @@ body,
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+.def-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.def-kind-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.def-kind-variable {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.def-kind-function {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.def-kind-equation {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.def-eq-ref-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.def-symbol-equation {
+  font-style: normal;
+  font-size: 19px;
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.def-formula-box {
+  font-family: 'Georgia', 'Cambria Math', 'Times New Roman', serif;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  overflow-x: auto;
+  word-break: break-word;
 }
 
 .def-header {

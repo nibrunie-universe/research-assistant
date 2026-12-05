@@ -99,24 +99,28 @@ _SAMPLE_HTML = """
   <div class="eq">
     <i>Q</i> = <i>X</i> <i>W<sub>Q</sub></i> , &nbsp;&nbsp;
     <i>K</i> = <i>X</i> <i>W<sub>K</sub></i> , &nbsp;&nbsp;
-    <i>V</i> = <i>X</i> <i>W<sub>V</sub></i>
+    <i>V</i> = <i>X</i> <i>W<sub>V</sub></i> &nbsp;&nbsp;&nbsp;&nbsp; (1)
   </div>
   <p>
     where <i>W<sub>Q</sub></i>, <i>W<sub>K</sub></i>, and <i>W<sub>V</sub></i> are learned projection matrices
-    for each head. Standard attention scores are computed as:
+    for each head. We define the scaled similarity function <i>Score</i>(<i>Q</i>, <i>K</i>) and normalized
+    attention weights as:
   </p>
   <div class="eq">
-    <i>A</i> = softmax( <i>Q</i> <i>K</i><sup>T</sup> / (<i>τ</i> √<i>d<sub>k</sub></i>) )
+    <i>Score</i>(<i>Q</i>, <i>K</i>) = <i>Q</i> <i>K</i><sup>T</sup> / (<i>τ</i> √<i>d<sub>k</sub></i>) &nbsp;&nbsp;&nbsp;&nbsp; (2)
+  </div>
+  <div class="eq">
+    <i>A</i> = softmax( <i>Score</i>(<i>Q</i>, <i>K</i>) ) &nbsp;&nbsp;&nbsp;&nbsp; (3)
   </div>
   <p>
     where <i>d<sub>k</sub></i> is the dimension of the key vectors, <i>τ</i> denotes the adaptive
     temperature scalar, and <i>A</i> represents the normalized attention weight matrix.
   </p>
   <p>
-    Notice that when <i>τ</i> increases, the distribution in <i>A</i> becomes smoother across all <i>n</i>
-    positions, whereas smaller values of <i>τ</i> concentrate probability mass onto a few tokens.
-    Because <i>Q</i> and <i>K</i> have inner dimension <i>d<sub>k</sub></i>, dividing by √<i>d<sub>k</sub></i>
-    stabilizes the variance of dot products even when <i>d<sub>m</sub></i> is large.
+    Notice that in Eq. (2) and Eq. (3), when <i>τ</i> increases, the distribution in <i>A</i> becomes
+    smoother across all <i>n</i> positions, whereas smaller values of <i>τ</i> concentrate probability
+    mass onto a few tokens. Because <i>Q</i> and <i>K</i> have inner dimension <i>d<sub>k</sub></i>,
+    evaluating <i>Score</i> stabilizes the variance of dot products even when <i>d<sub>m</sub></i> is large.
   </p>
 
   <h2>3. Optimization Objective and Sparse Regularization</h2>
@@ -126,21 +130,21 @@ _SAMPLE_HTML = """
     <i>J</i> and define <i>H</i> as the Shannon entropy of the attention distribution <i>A</i>:
   </p>
   <div class="eq">
-    <i>J</i>(<i>θ</i>) = <i>L<sub>ce</sub></i>(<i>θ</i>) + <i>λ</i> <i>H</i>(<i>A</i>)
+    <i>J</i>(<i>θ</i>) = <i>L<sub>ce</sub></i>(<i>θ</i>) + <i>λ</i> <i>H</i>(<i>A</i>) &nbsp;&nbsp;&nbsp;&nbsp; (4)
   </div>
   <p>
     where <i>L<sub>ce</sub></i> is the token-level cross-entropy loss. At optimization step <i>t</i>,
-    the parameter update is governed by the learning rate <i>η</i> and the gradient of <i>J</i> with
-    respect to <i>θ</i>:
+    the parameter update from Equation (4) is governed by the learning rate <i>η</i> and the gradient
+    of <i>J</i> with respect to <i>θ</i>:
   </p>
   <div class="eq">
-    <i>θ<sub>t</sub></i> = <i>θ</i> − <i>η</i> ∇<i>J</i>(<i>θ</i>)
+    <i>θ<sub>t</sub></i> = <i>θ</i> − <i>η</i> ∇<i>J</i>(<i>θ</i>) &nbsp;&nbsp;&nbsp;&nbsp; (5)
   </div>
   <p>
     Here, <i>θ<sub>t</sub></i> denotes the updated parameter vector at step <i>t</i>. In practice,
-    we compute gradients over mini-batches of size <i>B</i> and anneal <i>η</i> using cosine decay.
-    We also introduce the dropout probability <i>p</i> inside each projection <i>W<sub>Q</sub></i>,
-    <i>W<sub>K</sub></i>, and <i>W<sub>V</sub></i> to further regularize training.
+    we compute gradients over mini-batches of size <i>B</i> using Eq. (5) and anneal <i>η</i> using
+    cosine decay. We also introduce the dropout probability <i>p</i> inside each projection in Eq. (1)
+    (<i>W<sub>Q</sub></i>, <i>W<sub>K</sub></i>, and <i>W<sub>V</sub></i>) to further regularize training.
   </p>
 
   <h2>4. Theoretical Convergence Bound</h2>

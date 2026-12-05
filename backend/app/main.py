@@ -24,11 +24,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .indexer import index_variables
+from .indexer import index_paper
 from .pdf_parser import parse_pdf
 from .sample_pdf import get_sample_pdf_bytes
 
 
+APP_VERSION = "0.2.0"
 MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB limit
 MAX_STORED_PAPERS = 20
 
@@ -62,16 +63,20 @@ def _store_paper(pdf_bytes: bytes, fallback_title: str) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {exc}") from exc
 
-    definitions = index_variables(parsed["full_text"], parsed["char_spans"])
+    indexed = index_paper(parsed["full_text"], parsed["char_spans"])
 
     paper_id = uuid.uuid4().hex[:12]
     payload = {
         "paper_id": paper_id,
+        "version": APP_VERSION,
         "title": parsed["title"],
         "num_pages": parsed["num_pages"],
         "pages": parsed["pages"],
-        "definitions": definitions,
-        "variable_count": len(definitions),
+        "definitions": indexed["definitions"],
+        "equations": indexed["equations"],
+        "variable_count": indexed["variable_count"],
+        "function_count": indexed["function_count"],
+        "equation_count": indexed["equation_count"],
         "pdf_url": f"/api/papers/{paper_id}/pdf",
     }
 
@@ -117,7 +122,7 @@ def normalize_paper_url(raw_url: str) -> str:
     return url
 
 
-app = FastAPI(title="Paper Reader API", version="1.0.0")
+app = FastAPI(title="Paper Reader API", version=APP_VERSION)
 
 app.add_middleware(
     CORSMiddleware,
@@ -134,7 +139,7 @@ class UrlRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 @app.post("/api/papers/upload")
