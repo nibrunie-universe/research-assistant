@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# OS / Editor
+.DS_Store
+*.swp
