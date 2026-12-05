@@ -82,10 +82,11 @@ APPOSITIVE_CUE_NOUNS = {
     "window", "context", "attention", "logit", "logits", "hidden",
 }
 
-# Regex building block for a candidate variable symbol
-_SYM_SUB = rf"[A-Za-z{GREEK_CHARS}][A-Za-z0-9]{{0,2}}_[A-Za-z0-9{GREEK_CHARS},+\-]{{1,10}}['*]?"
-_SYM_SINGLE = rf"[A-Za-z{GREEK_CHARS}]['*]?"
-_SYM_ALNUM = rf"[A-Za-z{GREEK_CHARS}][0-9]{{1,2}}"
+# Regex building block for a candidate variable symbol (supports optional ~ / ^ accent)
+_ACCENT_OPT = r"[~^]?"
+_SYM_SUB = rf"{_ACCENT_OPT}[A-Za-z{GREEK_CHARS}][A-Za-z0-9]{{0,2}}_[A-Za-z0-9{GREEK_CHARS},+\-]{{1,10}}['*]?"
+_SYM_SINGLE = rf"{_ACCENT_OPT}[A-Za-z{GREEK_CHARS}]['*]?"
+_SYM_ALNUM = rf"{_ACCENT_OPT}[A-Za-z{GREEK_CHARS}][0-9]{{1,2}}"
 _SYM_SHORT_CAPS = r"[A-Z]{2,4}"
 # Lowercase short math operator/constant names (e.g. ufp, ulp, fl, eta, float, eps)
 _SYM_LOWER_MATH = r"[a-z]{2,6}"
@@ -185,14 +186,27 @@ class DefinitionEntry:
         return d
 
 
+def _prettify_math_sum(expr: str) -> str:
+    """Format PDF-split summations/products like '∑ n i = 1 | p_i |' -> '∑_{i=1}^{n} |p_i|'."""
+    s = re.sub(r"\s+", " ", expr).strip()
+    # Pattern: "∑ <upper> <var> = <lower>" (e.g. "∑ n i = 1 | p_i |")
+    s = re.sub(
+        r"([∑∏])\s+([A-Za-z0-9\-\+]+)\s+([a-z])\s*=\s*([A-Za-z0-9]+)\b",
+        r"\1_{\3=\4}^{\2}",
+        s,
+    )
+    # Clean spaces inside absolute value bars "| p_i |" -> "|p_i|"
+    s = re.sub(r"\|\s+([^|]+?)\s+\|", r"|\1|", s)
+    return s
+
+
 def _split_sentences_with_offsets(full_text: str) -> list[tuple[str, int, int]]:
     """Split full_text into sentences while preserving exact char offsets in full_text.
 
     Single newlines are replaced 1-to-1 with spaces so every char offset matches
-    `char_spans` from `parse_pdf`. Paragraph breaks (\\n\\n) always split sentences.
+    `char_spans` from `parse_pdf`. Paragraph breaks (\\n\\n) split sentences EXCEPT
+    when they fall inside a split summation/integral/math expression (e.g. '∑ n\\n\\ni = 1 |p_i|').
     """
-    # Replace single \n with space, keep \n\n as paragraph separator marker
-    # We do this carefully 1-to-1 so len(flat) == len(full_text)
     chars = list(full_text)
     n = len(chars)
     para_breaks: list[tuple[int, int]] = []
@@ -203,7 +217,17 @@ def _split_sentences_with_offsets(full_text: str) -> list[tuple[str, int, int]]:
             while j < n and chars[j] == "\n":
                 j += 1
             if j - i >= 2:
-                para_breaks.append((i, j))
+                before = full_text[max(0, i - 30):i].rstrip()
+                after = full_text[j:min(n, j + 30)].lstrip()
+                is_math_cont = bool(
+                    re.search(r"(?:[∑∏∫](?:\s+[A-Za-z0-9\-\+]+)?|:=|=)\s*$", before)
+                    or re.match(r"^(?:[a-z]\s*=\s*[0-9a-zA-Z]|\||p_[a-z0-9])", after)
+                )
+                if is_math_cont:
+                    for k in range(i, j):
+                        chars[k] = " "
+                else:
+                    para_breaks.append((i, j))
             else:
                 chars[i] = " "
             i = j
@@ -456,22 +480,39 @@ def _clean_formula(expr: str) -> str:
     return f
 
 
+_MATH_FUNC_WORDS = {
+    "ufp", "ulp", "eta", "fl", "float", "softmax", "max", "min", "log", "exp",
+    "sin", "cos", "tan", "arg", "lim", "inf", "sup", "dim", "det", "realmin",
+    "mod", "sgn", "eps", "abs", "var", "cov", "std", "tr", "diag", "rank",
+    "with", "for", "and", "even", "provided", "where", "when", "if",
+}
+
+_PROSE_REF_BEFORE_EQ_RE = re.compile(
+    r"(?:\.\s+[A-Z][a-z]+|\b(?:then|in|by|from|of|see|and|or|using|with|into|to|as|since|cf\.?|eq\.?|eqs\.?|equation|equations|yields|gives|implies|compare))\s*$",
+    re.IGNORECASE,
+)
+
+
 def _is_math_or_eq_line(line: str) -> bool:
     """Return True if a line looks like part of a display equation block."""
     s = line.strip()
-    if not s or len(s) > 150:
+    if not s or len(s) > 165:
         return False
-    # Prose lines with many English words are not display equation lines
-    words = re.findall(r"[A-Za-z]{3,}", s)
-    if len(words) >= 8:
+    # Count non-math English prose words (3+ letters, excluding math operators/connectors)
+    all_words = re.findall(r"[A-Za-z]{3,}", s)
+    prose_words = [w for w in all_words if w.lower() not in _MATH_FUNC_WORDS]
+    math_op_count = sum(s.count(op) for op in ("=", ":= ", "≜", "≡", "≤", "≥", "≈", "⇒", "∈", "∑", "∏", "∫", "±", "·", "<", ">", "⌊", "⌋", "√", "∇"))
+
+    if len(prose_words) >= 7:
         return False
-    if s.endswith(".") and len(words) >= 4:
+    if re.search(r"\b(?:by|that|yields|gives|proves|satisfies|shows|namely|follows)\s*$", s, re.IGNORECASE) and len(prose_words) >= 4:
         return False
-    has_math_op = any(op in s for op in ("=", ":=", "≜", "≡", "≤", "≥", "≈", "⇒", "∈", "∑", "∏", "∫", "±", "·", "<", ">", "⌊", "⌋", "√", "∇"))
-    if has_math_op:
+    if s.endswith(".") and len(prose_words) >= 4 and math_op_count < 2:
+        return False
+    if math_op_count >= 1:
         return True
     # Short connector/clause lines inside multi-line display equations ("and even", "provided n u < 1", "p_i) -")
-    if len(words) <= 3 and len(s) <= 45 and not s.endswith(":") and not s.lower().startswith(("is defined", "are easily", "more precisely")):
+    if len(prose_words) <= 3 and len(s) <= 45 and not s.endswith(":") and not s.lower().startswith(("is defined", "are easily", "more precisely")):
         return True
     return False
 
@@ -502,9 +543,15 @@ def index_equations(
         line_text, l_start, _l_end = lines[i]
         m = _NUMBERED_EQ_LINE_RE.match(line_text)
         if m:
-            formula = _clean_formula(m.group(1))
+            raw_lhs = m.group(1).strip()
+            formula = _clean_formula(raw_lhs)
             eq_num = m.group(2).strip()
-            if len(formula) <= 220 and eq_num not in equations:
+            # Reject prose lines that merely end with an in-text reference like "... . Then (2.9)"
+            if (
+                len(formula) <= 220
+                and eq_num not in equations
+                and not _PROSE_REF_BEFORE_EQ_RE.search(raw_lhs)
+            ):
                 tok_idx, page = _lookup_token_at_char(l_start, span_starts, char_spans)
                 equations[eq_num] = {
                     "number": eq_num,
@@ -779,11 +826,17 @@ def index_variables(
                 continue
             record(sym, np, sent, sent_start, sent_start + m.start(2), 0.78, allow_short_caps=False)
 
-        # Pattern 6: Explicit equational definition "L(θ) := ..." or "Δ := ..."
+        # Pattern 6: Explicit equational definition "L(θ) := ..." or "Δ := ..." or "S := ∑_{i=1}^n |p_i|"
         for m in _EQ_DEF_RE.finditer(sent):
             rhs = m.group(2).strip()
-            # Stop at inequality bound if ":=" is followed by "≤ ..."
-            rhs = re.split(r"\s*(?:≤|≥|<|>|provided\b)", rhs, maxsplit=1)[0].strip()
+            # Stop at inequality bound or trailing prose clause after ":="
+            rhs = re.split(
+                r"\s*(?:≤|≥|<|>|\bprovided\b|\band applying\b|\bas follows\b|\bof the true\b|\bis available\b|\bwhere\b|\bwith\b)",
+                rhs,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0].strip()
+            rhs = _prettify_math_sum(rhs)
             if rhs:
                 record(m.group(1), f"defined as {rhs}", sent, sent_start, sent_start + m.start(1), 0.86, allow_short_caps=True)
 
@@ -1031,6 +1084,124 @@ def index_references(
     return references
 
 
+_ALGO_HEADER_RE = re.compile(
+    r"^\s*(Algorithm\s+\d+(?:\.\d+)?)\.?\s*(.*)$",
+    re.IGNORECASE,
+)
+_ALGO_CONTROL_RE = re.compile(
+    r"^\s*(?:for|while|if|else|elif|end|return|function|procedure|input|output|require|ensure)\b",
+    re.IGNORECASE,
+)
+_ASSIGN_STMT_RE = re.compile(
+    rf"^\s*({STRICT_SYM_PAT})\s*=\s*(.+?)\s*$",
+)
+_TRIVIAL_RHS_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?(?:\s*:\s*[A-Za-z0-9]+)?|[a-z]\s*:\s*[a-z])$",
+)
+
+
+def _index_algorithm_and_equation_assignments(
+    full_text: str,
+    char_spans: list[tuple[int, int, int, int]],
+    existing_definitions: dict[str, list[dict[str, Any]]],
+) -> None:
+    """Extract variable definitions from Algorithm blocks (e.g. '~S_k = fl(S_k)',
+    '~s_1 = p_1', 'q = fl(φ p)') and display equation LHS assignments when a
+    variable has no prior prose explainer."""
+    span_starts = [s[0] for s in char_spans]
+    lines: list[tuple[str, int]] = []
+    pos = 0
+    for raw_line in full_text.splitlines(keepends=True):
+        lines.append((raw_line.rstrip("\r\n"), pos))
+        pos += len(raw_line)
+
+    in_algo_label: str | None = None
+    blank_streak = 0
+
+    for line_text, l_pos in lines:
+        stripped = line_text.strip()
+        if not stripped:
+            blank_streak += 1
+            if blank_streak >= 4:
+                in_algo_label = None
+            continue
+        blank_streak = 0
+
+        m_algo = _ALGO_HEADER_RE.match(stripped)
+        if m_algo:
+            in_algo_label = m_algo.group(1)
+            continue
+
+        # Exit algorithm block once normal prose resumes
+        if in_algo_label is not None:
+            words = re.findall(r"[A-Za-z]{3,}", stripped)
+            has_eq = "=" in stripped or ":=" in stripped
+            if len(words) >= 8 and not has_eq and not _ALGO_CONTROL_RE.match(stripped):
+                in_algo_label = None
+
+        # Only parse assignments inside Algorithm blocks OR short standalone math lines with '='
+        if "=" not in stripped or ":=" in stripped:
+            continue
+        if in_algo_label is None:
+            words = re.findall(r"[A-Za-z]{3,}", stripped)
+            if len(words) >= 6 or len(stripped) > 120:
+                continue
+
+        # Remove trailing equation number "(1)" if present
+        cleaned_line = re.sub(r"\s*\(\s*\d{1,3}(?:\.\d{1,2})?[a-z]?\s*\)\s*$", "", stripped)
+        # Split semicolon-separated statements (and comma-separated parallel assignments like Q = X W_Q, K = X W_K)
+        stmts = [s.strip() for s in cleaned_line.split(";") if s.strip()]
+        expanded_stmts: list[str] = []
+        for st in stmts:
+            if "," in st and st.count("=") >= 2:
+                parts = [p.strip() for p in st.split(",") if "=" in p]
+                expanded_stmts.extend(parts)
+            else:
+                expanded_stmts.append(st)
+
+        for st in expanded_stmts:
+            if _ALGO_CONTROL_RE.match(st):
+                continue
+            # Skip inequalities / comparisons / function calls on LHS
+            if any(op in st for op in ("≤", "≥", "≠", "==", "⇒")):
+                continue
+            m_asgn = _ASSIGN_STMT_RE.match(st)
+            if not m_asgn:
+                continue
+            sym = m_asgn.group(1).strip()
+            rhs = _clean_formula(m_asgn.group(2))
+            if not is_valid_variable(sym, allow_short_caps=False):
+                continue
+            if not rhs or len(rhs) > 90 or _TRIVIAL_RHS_RE.match(rhs):
+                continue
+            # Avoid matching prose-like RHS or chained equalities like "fl(a+b) = a+b"
+            if "=" in rhs:
+                continue
+
+            tok_idx, page = _lookup_token_at_char(l_pos, span_starts, char_spans)
+            formula = f"{sym} = {rhs}"
+            context = f"{in_algo_label}: {formula}" if in_algo_label else formula
+
+            entries = existing_definitions.setdefault(sym, [])
+            # Only add if this symbol doesn't already have an earlier definition
+            # (or an identical formula already recorded nearby)
+            if any(e["token_index"] <= tok_idx for e in entries):
+                continue
+            entries.append(
+                {
+                    "symbol": sym,
+                    "definition": f"computed as {rhs}" if in_algo_label else f"defined as {rhs}",
+                    "context": context,
+                    "page": page,
+                    "token_index": tok_idx,
+                    "require_math_context": sym in MATH_CONTEXT_REQUIRED_SYMBOLS,
+                    "kind": "variable",
+                    "formula": formula,
+                }
+            )
+            entries.sort(key=lambda e: e["token_index"])
+
+
 def index_paper(
     full_text: str,
     char_spans: list[tuple[int, int, int, int]],
@@ -1040,6 +1211,9 @@ def index_paper(
     equations = index_equations(full_text, char_spans)
     sections = index_sections(full_text, char_spans)
     references = index_references(full_text, char_spans)
+
+    # Extract algorithm & display-equation LHS assignments for variables without prior explainers
+    _index_algorithm_and_equation_assignments(full_text, char_spans, definitions)
 
     # Also extract any ":=" variable/function definitions from assembled multi-line equations
     for eq_num, eq in equations.items():

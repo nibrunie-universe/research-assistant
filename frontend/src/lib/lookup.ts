@@ -45,11 +45,28 @@ export function lookupPriorDefinition(
     }
   }
 
-  // 3. Check variables and functions (exact symbol, then base symbol of subscript)
+  // 3. Check variables and functions:
+  //    a) exact symbol (e.g. "~S_n")
+  //    b) base symbol (e.g. "~S")
+  //    c) generic index-family symbol sharing the exact same base (e.g. "~S_k", "~S_i", "~S_1")
   const candidates: string[] = [token.normalized]
   if (token.normalized.includes('_')) {
-    const base = token.normalized.split('_')[0]
-    if (base) candidates.push(base)
+    const underscoreIdx = token.normalized.indexOf('_')
+    const base = token.normalized.slice(0, underscoreIdx)
+    const sub = token.normalized.slice(underscoreIdx + 1)
+    if (base) {
+      candidates.push(base)
+      // If subscript looks like a loop/element index (single letter or small integer),
+      // allow falling back to the generic indexed definition (e.g. ~S_k or ~S_i for ~S_n)
+      if (/^[a-z0-9]{1,2}$/i.test(sub)) {
+        for (const genericIdx of ['k', 'i', 'j', 't', 'n', '1']) {
+          const alt = `${base}_${genericIdx}`
+          if (alt !== token.normalized) {
+            candidates.push(alt)
+          }
+        }
+      }
+    }
   }
 
   for (const sym of candidates) {

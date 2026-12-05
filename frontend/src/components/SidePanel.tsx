@@ -34,18 +34,29 @@ interface SidePanelProps {
 }
 
 function renderSymbol(symbol: string): React.ReactNode {
-  const underscoreIdx = symbol.indexOf('_')
-  if (underscoreIdx > 0 && underscoreIdx < symbol.length - 1) {
-    const base = symbol.slice(0, underscoreIdx)
-    const sub = symbol.slice(underscoreIdx + 1)
+  let text = symbol
+  let combining = ''
+  if (text.startsWith('~') && text.length > 1) {
+    text = text.slice(1)
+    combining = '\u0303' // combining tilde
+  } else if (text.startsWith('^') && text.length > 1) {
+    text = text.slice(1)
+    combining = '\u0302' // combining circumflex
+  }
+
+  const underscoreIdx = text.indexOf('_')
+  if (underscoreIdx > 0 && underscoreIdx < text.length - 1) {
+    const base = text.slice(0, underscoreIdx)
+    const sub = text.slice(underscoreIdx + 1)
     return (
       <>
         {base}
+        {combining}
         <sub>{sub}</sub>
       </>
     )
   }
-  return symbol
+  return `${text}${combining}`
 }
 
 function renderHighlightedContext(context: string, symbol: string): React.ReactNode {

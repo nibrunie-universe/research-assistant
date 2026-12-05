@@ -464,4 +464,132 @@ def test_bibliographic_references_and_citation_tokens() -> None:
         )
 
 
+def test_tilde_accent_distinction_and_full_sum_definition() -> None:
+    """Regression test for Ru11.pdf page 4:
+    1. S and ~S_n (tilde-accented) must be distinct tokens/variables.
+    2. Split summation 'S := ∑ n\\n\\ni = 1 | p_i |' must extract the full sum."""
+    import io
+    import pymupdf
+
+    html = """
+    <html><body style="font-family: Times-Roman; font-size: 10pt;">
+      <p>So abbreviating <i>S</i> := ∑ <i>n</i></p>
+      <p><i>i</i> = 1 |<i>p<sub>i</sub></i>| and applying (3.1) yields</p>
+      <p>Let ˜<i>S<sub>n</sub></i> denote the computed floating-point sum, while <i>S</i> is the exact sum.</p>
+      <p>Then |˜<i>S<sub>n</sub></i> − <i>S</i>| ≤ <i>γ</i> <i>S</i>.</p>
+    </body></html>
+    """
+    story = pymupdf.Story(html=html)
+    mediabox = pymupdf.paper_rect("letter")
+    out = io.BytesIO()
+    writer = pymupdf.DocumentWriter(out)
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(mediabox + (54, 54, -54, -54))
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+
+    parsed = parse_pdf(out.getvalue())
+    res = index_paper(parsed["full_text"], parsed["char_spans"])
+    defs = res["definitions"]
+
+    # Full sum definition for S (not truncated to just '∑ n')
+    assert "S" in defs
+    assert "∑_{i=1}^{n}" in defs["S"][0]["definition"]
+    assert "|p_i|" in defs["S"][0]["definition"]
+
+    # ~S_n is distinct from S in both tokens and definitions
+    tok_texts = {t["normalized"] for p in parsed["pages"] for t in p["tokens"]}
+    assert "S" in tok_texts
+    assert "~S_n" in tok_texts
+    assert "~S_n" in defs
+    assert "computed floating" in defs["~S_n"][0]["definition"]
+
+
+def test_algorithm_and_equation_lhs_variable_extraction() -> None:
+    """Verify variables defined inside Algorithm blocks (e.g. ~s_k, ~S_k, ~S_1, q)
+    and standalone equations without prose explainers are extracted."""
+    import io
+    import pymupdf
+
+    html = """
+    <html><body style="font-family: Times-Roman; font-size: 10pt;">
+      <p>Algorithm 3.2. Recursive summation with error bound estimation.</p>
+      <p>˜<i>s<sub>1</sub></i> = <i>p<sub>1</sub></i>; ˜<i>S<sub>1</sub></i> = |<i>p<sub>1</sub></i>|</p>
+      <p>for <i>k</i> = 2 : <i>n</i></p>
+      <p><i>s<sub>k</sub></i> = ˜<i>s<sub>k</sub></i> + <i>p<sub>k</sub></i>; ˜<i>s<sub>k</sub></i> = fl(<i>s<sub>k</sub></i>)</p>
+      <p><i>S<sub>k</sub></i> = ˜<i>S<sub>k</sub></i> + |<i>p<sub>k</sub></i>|; ˜<i>S<sub>k</sub></i> = fl(<i>S<sub>k</sub></i>)</p>
+      <p>Finally we also compute the auxiliary term:</p>
+      <p><i>z</i> = <i>a</i> + <i>b</i></p>
+    </body></html>
+    """
+    story = pymupdf.Story(html=html)
+    mediabox = pymupdf.paper_rect("letter")
+    out = io.BytesIO()
+    writer = pymupdf.DocumentWriter(out)
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(mediabox + (54, 54, -54, -54))
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+
+    parsed = parse_pdf(out.getvalue())
+    res = index_paper(parsed["full_text"], parsed["char_spans"])
+    defs = res["definitions"]
+
+    assert "~s_1" in defs and "p_1" in defs["~s_1"][0]["definition"]
+    assert "~S_1" in defs and "p_1" in defs["~S_1"][0]["definition"]
+    assert "~s_k" in defs and "fl" in defs["~s_k"][0]["definition"]
+    assert "~S_k" in defs and "fl" in defs["~S_k"][0]["definition"]
+    assert "Algorithm 3.2" in defs["~S_k"][0]["context"]
+    assert "z" in defs and "a + b" in defs["z"][0]["definition"]
+    # Loop header 'for k = 2:n' should not pollute definitions with trivial range
+    assert "k" not in defs
+
+
+def test_equation_2_9_with_math_words_and_prose_reference_rejection() -> None:
+    """Regression test for Ru11.pdf Eq. (2.9):
+    - Display equation ending with '.' containing math words (ufp, eta, with) must be extracted on p. 1
+    - Later prose line ending with '... . Then (2.9)' must NOT overwrite/masquerade as Eq. (2.9)."""
+    import io
+    import pymupdf
+
+    html = """
+    <html><body style="font-family: Times-Roman; font-size: 10pt;">
+      <p>When rounding <i>x</i> ∈ R into <i>f</i> := fl(<i>x</i>) ∈ F, the error is sharply characterized by</p>
+      <p><i>f</i> = <i>x</i> + δ + η with |δ| ≤ <i>u</i> · ufp(<i>x</i>) ≤ <i>u</i> · ufp(<i>f</i>) ≤ <i>u</i> |<i>f</i>|, |η| ≤ eta/2, δη = 0.</p>
+      <p>(2.9)</p>
+      <p>Later in the proof we assume <i>i</i> = 1 |<i>p<sub>i</sub></i>| &lt; |<i>p<sub>n</sub></i>|. Then (2.9)</p>
+      <p>and (2.6) give the desired bound.</p>
+    </body></html>
+    """
+    story = pymupdf.Story(html=html)
+    mediabox = pymupdf.paper_rect("letter")
+    out = io.BytesIO()
+    writer = pymupdf.DocumentWriter(out)
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(mediabox + (54, 54, -54, -54))
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+
+    parsed = parse_pdf(out.getvalue())
+    res = index_paper(parsed["full_text"], parsed["char_spans"])
+    eqs = res["equations"]
+
+    assert "2.9" in eqs
+    assert "f = x + δ + η" in eqs["2.9"]["formula"]
+    assert "Then" not in eqs["2.9"]["formula"]
+    assert "sharply characterized" not in eqs["2.9"]["formula"]
+
+
+
+
+
 

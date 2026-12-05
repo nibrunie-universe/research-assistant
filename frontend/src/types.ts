@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.10.0'
+export const APP_VERSION = '0.13.0'
 
 export interface PaperToken {
   index: number

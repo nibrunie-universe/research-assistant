@@ -112,6 +112,40 @@ class _RawPiece:
     math_font: bool
     line_id: int
     is_punct: bool = False
+    accent_prefix: str | None = None
+
+
+def _detect_accent_prefix(text: str, font_name: str) -> str | None:
+    """Detect standalone LaTeX accent glyphs (tilde, widetilde, hat, widehat)."""
+    t = text.strip()
+    if not t:
+        return None
+    if t in {"˜", "~", "\u0303", "\u02dc", "\ufffd"}:
+        return "~"
+    if t in {"ˆ", "\u0302", "\u02c6"}:
+        return "^"
+    if "cmex" in (font_name or "").lower():
+        if t in {"e", "f", "g"}:
+            return "~"
+        if t in {"b", "c", "d"}:
+            return "^"
+    return None
+
+
+def _is_accent_pair(acc: _RawPiece, target: _RawPiece) -> bool:
+    """Return True if `acc` is a tilde/hat accent sitting over/before `target`."""
+    if not acc.accent_prefix or target.is_punct or target.accent_prefix:
+        return False
+    if not re.match(r"^[A-Za-zα-ωΑ-Ω]", target.text):
+        return False
+    # Accent must horizontally overlap or sit immediately before target
+    gap = target.x0 - acc.x1
+    overlap = min(acc.x1, target.x1) - max(acc.x0, target.x0)
+    if overlap < -acc.size * 0.35 and gap > acc.size * 0.45:
+        return False
+    if target.x1 < acc.x0 - acc.size * 0.3:
+        return False
+    return True
 
 
 def _can_be_subscript_base(text: str) -> bool:
@@ -180,6 +214,7 @@ def _extract_pieces_from_line(
                 norm_text = norm_text[:-1]
                 trailing_dot = True
             if norm_text:
+                accent = _detect_accent_prefix(norm_text, font_name)
                 pieces.append(
                     _RawPiece(
                         text=norm_text,
@@ -188,9 +223,10 @@ def _extract_pieces_from_line(
                         x1=bx1,
                         y1=by1,
                         size=size,
-                        math_font=is_math_font(font_name, flags, raw_text),
+                        math_font=is_math_font(font_name, flags, raw_text) or (accent is not None),
                         line_id=line_id,
                         is_punct=False,
+                        accent_prefix=accent,
                     )
                 )
             if trailing_dot:
@@ -258,14 +294,14 @@ def _extract_pieces_from_line(
             by1 = max(by1, bbox[3])
         flush()
 
-    # Merge subscript pairs (e.g. d + k -> d_k, W + Q -> W_Q, x + i -> x_i)
-    merged: list[_RawPiece] = []
+    # 1. Merge subscript pairs (e.g. d + k -> d_k, W + Q -> W_Q, S + n -> S_n)
+    sub_merged: list[_RawPiece] = []
     i = 0
     while i < len(pieces):
         cur = pieces[i]
-        if i + 1 < len(pieces) and _is_subscript_pair(cur, pieces[i + 1]):
+        if not cur.accent_prefix and i + 1 < len(pieces) and _is_subscript_pair(cur, pieces[i + 1]):
             nxt = pieces[i + 1]
-            merged.append(
+            sub_merged.append(
                 _RawPiece(
                     text=f"{cur.text}_{nxt.text}",
                     x0=min(cur.x0, nxt.x0),
@@ -275,6 +311,31 @@ def _extract_pieces_from_line(
                     size=cur.size,
                     math_font=True,
                     line_id=cur.line_id,
+                    is_punct=False,
+                )
+            )
+            i += 2
+        else:
+            sub_merged.append(cur)
+            i += 1
+
+    # 2. Merge accent prefixes (e.g. ~ + S_n -> ~S_n, ~ + s_n -> ~s_n, ~ + E -> ~E)
+    merged: list[_RawPiece] = []
+    i = 0
+    while i < len(sub_merged):
+        cur = sub_merged[i]
+        if cur.accent_prefix and i + 1 < len(sub_merged) and _is_accent_pair(cur, sub_merged[i + 1]):
+            nxt = sub_merged[i + 1]
+            merged.append(
+                _RawPiece(
+                    text=f"{cur.accent_prefix}{nxt.text}",
+                    x0=min(cur.x0, nxt.x0),
+                    y0=min(cur.y0, nxt.y0),
+                    x1=max(cur.x1, nxt.x1),
+                    y1=max(cur.y1, nxt.y1),
+                    size=nxt.size,
+                    math_font=True,
+                    line_id=nxt.line_id,
                     is_punct=False,
                 )
             )
