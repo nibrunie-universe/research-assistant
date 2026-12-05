@@ -5,6 +5,7 @@ import {
   Download,
   Pencil,
   Plus,
+  Quote,
   StickyNote,
   Trash2,
   Upload,
@@ -16,6 +17,7 @@ import type {
   PanelSide,
   PaperNote,
   PaperSection,
+  SelectedExcerpt,
 } from '../types'
 
 interface SidePanelProps {
@@ -23,6 +25,8 @@ interface SidePanelProps {
   paper: IndexedPaper | null
   activeMatch: ActiveVariableMatch | null
   notes: PaperNote[]
+  selectedExcerpt: SelectedExcerpt | null
+  onClearSelectedExcerpt: () => void
   onSaveNotes: (nextNotes: PaperNote[]) => Promise<void>
   onExportNotes: () => void
   onImportNotes: (file: File) => Promise<void>
@@ -168,6 +172,8 @@ export const SidePanel: React.FC<SidePanelProps> = ({
   paper,
   activeMatch,
   notes,
+  selectedExcerpt,
+  onClearSelectedExcerpt,
   onSaveNotes,
   onExportNotes,
   onImportNotes,
@@ -231,11 +237,17 @@ export const SidePanel: React.FC<SidePanelProps> = ({
       id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       content,
       ...sec,
+      selected_text: selectedExcerpt?.text ?? null,
+      selected_page: selectedExcerpt?.page ?? null,
+      selected_token_index: selectedExcerpt?.token_index ?? null,
       created_at: now,
       updated_at: now,
     }
     await onSaveNotes([newNote, ...notes])
     setDraftContent('')
+    if (selectedExcerpt) {
+      onClearSelectedExcerpt()
+    }
     if (selectedSectionKey === '__custom__') {
       setCustomSection('')
     }
@@ -347,6 +359,32 @@ export const SidePanel: React.FC<SidePanelProps> = ({
             </div>
 
             <form className="note-composer" onSubmit={handleAddNote}>
+              {selectedExcerpt && (
+                <div className="linked-excerpt-chip" data-testid="linked-excerpt-chip">
+                  <div className="linked-excerpt-header">
+                    <span className="linked-excerpt-label">
+                      <Quote size={11} />
+                      <span>
+                        Linked text
+                        {selectedExcerpt.page ? ` (p. ${selectedExcerpt.page})` : ''}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      title="Unlink selected text"
+                      aria-label="Unlink selected text"
+                      onClick={onClearSelectedExcerpt}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                  <div className="linked-excerpt-text" title={selectedExcerpt.text}>
+                    “{selectedExcerpt.text}”
+                  </div>
+                </div>
+              )}
+
               <div className="note-section-row">
                 <select
                   className="note-section-select"
@@ -544,6 +582,36 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                               </button>
                             </div>
                           </div>
+
+                          {note.selected_text && (
+                            note.selected_token_index !== null &&
+                            note.selected_token_index !== undefined &&
+                            note.selected_page !== null &&
+                            note.selected_page !== undefined ? (
+                              <button
+                                type="button"
+                                className="note-quote-block note-quote-clickable"
+                                title={`Jump to quoted passage on page ${note.selected_page}`}
+                                onClick={() =>
+                                  onJumpToSection(
+                                    note.selected_token_index!,
+                                    note.selected_page!,
+                                    `Quote (p. ${note.selected_page})`,
+                                  )
+                                }
+                              >
+                                <span className="note-quote-text">“{note.selected_text}”</span>
+                                <span className="note-quote-page">p. {note.selected_page}</span>
+                              </button>
+                            ) : (
+                              <div className="note-quote-block">
+                                <span className="note-quote-text">“{note.selected_text}”</span>
+                                {note.selected_page && (
+                                  <span className="note-quote-page">p. {note.selected_page}</span>
+                                )}
+                              </div>
+                            )
+                          )}
 
                           <p className="note-card-content">{note.content}</p>
                         </>

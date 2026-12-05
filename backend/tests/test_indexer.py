@@ -385,6 +385,9 @@ def test_paper_sections_and_notes_sqlite_json_io(tmp_path, monkeypatch) -> None:
                     "section_title": sec["title"],
                     "section_page": sec["page"],
                     "section_token_index": sec["token_index"],
+                    "selected_text": "adaptive temperature scalar",
+                    "selected_page": 1,
+                    "selected_token_index": 252,
                 },
             ]
         },
@@ -394,6 +397,9 @@ def test_paper_sections_and_notes_sqlite_json_io(tmp_path, monkeypatch) -> None:
     assert len(saved) == 2
     assert saved[0]["section_title"] is None
     assert saved[1]["section_title"] == sec["title"]
+    assert saved[1]["selected_text"] == "adaptive temperature scalar"
+    assert saved[1]["selected_page"] == 1
+    assert saved[1]["selected_token_index"] == 252
 
     # Export notes JSON
     r_exp = client.get(f"/api/papers/{paper_id}/notes/export")

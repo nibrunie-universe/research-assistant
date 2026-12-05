@@ -11,12 +11,14 @@ import type {
   PaperNote,
   PaperSummary,
   PaperToken,
+  SelectedExcerpt,
 } from './types'
 
 export const App: React.FC = () => {
   const [paper, setPaper] = useState<IndexedPaper | null>(null)
   const [library, setLibrary] = useState<PaperSummary[]>([])
   const [notes, setNotes] = useState<PaperNote[]>([])
+  const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1.25)
@@ -169,7 +171,52 @@ export const App: React.FC = () => {
     setActiveMatch(null)
     setJumpHistory([])
     setHighlightedTokenIndex(null)
+    setSelectedExcerpt(null)
   }, [])
+
+  // Capture text selected in the main PDF frame so the next note links directly to it
+  useEffect(() => {
+    const captureSelection = () => {
+      const container = mainFrameRef.current
+      if (!container || !paper) return
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) return
+      const anchorNode = sel.anchorNode
+      const focusNode = sel.focusNode
+      if (!anchorNode || !container.contains(anchorNode)) return
+      if (focusNode && !container.contains(focusNode)) return
+
+      const rawText = sel.toString().replace(/\s+/g, ' ').trim()
+      if (!rawText) return
+      const clipped = rawText.length > 500 ? `${rawText.slice(0, 500).trimEnd()}…` : rawText
+
+      const startNode = sel.rangeCount > 0 ? sel.getRangeAt(0).startContainer : anchorNode
+      const startEl =
+        startNode.nodeType === Node.ELEMENT_NODE
+          ? (startNode as HTMLElement)
+          : startNode.parentElement
+
+      const tokenEl = startEl?.closest<HTMLElement>('[data-token-index]')
+      const pageEl = startEl?.closest<HTMLElement>('[data-page-number]')
+      const tokenIdx = tokenEl?.dataset.tokenIndex ? Number(tokenEl.dataset.tokenIndex) : null
+      const pageNum = pageEl?.dataset.pageNumber ? Number(pageEl.dataset.pageNumber) : null
+
+      setSelectedExcerpt({
+        text: clipped,
+        page: Number.isFinite(pageNum) ? pageNum : null,
+        token_index: Number.isFinite(tokenIdx) ? tokenIdx : null,
+      })
+    }
+
+    const container = mainFrameRef.current
+    if (!container) return
+    container.addEventListener('mouseup', captureSelection)
+    container.addEventListener('keyup', captureSelection)
+    return () => {
+      container.removeEventListener('mouseup', captureSelection)
+      container.removeEventListener('keyup', captureSelection)
+    }
+  }, [paper])
 
   const handleUploadFile = useCallback(
     async (file: File) => {
@@ -471,6 +518,8 @@ export const App: React.FC = () => {
             paper={paper}
             activeMatch={activeMatch}
             notes={notes}
+            selectedExcerpt={selectedExcerpt}
+            onClearSelectedExcerpt={() => setSelectedExcerpt(null)}
             onSaveNotes={handleSaveNotes}
             onExportNotes={handleExportNotes}
             onImportNotes={handleImportNotes}
@@ -503,6 +552,8 @@ export const App: React.FC = () => {
             paper={paper}
             activeMatch={activeMatch}
             notes={notes}
+            selectedExcerpt={selectedExcerpt}
+            onClearSelectedExcerpt={() => setSelectedExcerpt(null)}
             onSaveNotes={handleSaveNotes}
             onExportNotes={handleExportNotes}
             onImportNotes={handleImportNotes}

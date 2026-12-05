@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.8.0'
+export const APP_VERSION = '0.9.0'
 
 export interface PaperToken {
   index: number
@@ -62,6 +62,12 @@ export interface PaperSection {
   token_index: number
 }
 
+export interface SelectedExcerpt {
+  text: string
+  page: number | null
+  token_index: number | null
+}
+
 export interface PaperNote {
   id: string
   content: string
@@ -69,6 +75,9 @@ export interface PaperNote {
   section_title: string | null
   section_page: number | null
   section_token_index: number | null
+  selected_text?: string | null
+  selected_page?: number | null
+  selected_token_index?: number | null
   created_at: string
   updated_at: string
 }

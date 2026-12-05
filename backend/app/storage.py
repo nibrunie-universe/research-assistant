@@ -68,7 +68,7 @@ class PaperStorage:
                     function_count INTEGER NOT NULL DEFAULT 0,
                     equation_count INTEGER NOT NULL DEFAULT 0,
                     notes_json TEXT NOT NULL DEFAULT '{"notes": []}',
-                    version TEXT NOT NULL DEFAULT '0.8.0',
+                    version TEXT NOT NULL DEFAULT '0.9.0',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -465,6 +465,13 @@ class PaperStorage:
                     "section_title": item.get("section_title") or None,
                     "section_page": item.get("section_page"),
                     "section_token_index": item.get("section_token_index"),
+                    "selected_text": (
+                        str(item.get("selected_text")).strip() or None
+                        if item.get("selected_text") is not None
+                        else None
+                    ),
+                    "selected_page": item.get("selected_page"),
+                    "selected_token_index": item.get("selected_token_index"),
                     "created_at": str(item.get("created_at") or now),
                     "updated_at": str(item.get("updated_at") or now),
                 }
