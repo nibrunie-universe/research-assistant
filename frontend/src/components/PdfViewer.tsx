@@ -13,8 +13,10 @@ interface PdfPageViewProps {
   pageData: PaperPage
   zoom: number
   activeMatch: ActiveVariableMatch | null
+  highlightedTokenIndex: number | null
   onTokenHover: (token: PaperToken) => void
   onTokenLeave: () => void
+  onTokenClick: (token: PaperToken) => void
 }
 
 const PdfPageView: React.FC<PdfPageViewProps> = ({
@@ -22,8 +24,10 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   pageData,
   zoom,
   activeMatch,
+  highlightedTokenIndex,
   onTokenHover,
   onTokenLeave,
+  onTokenClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [renderedSize, setRenderedSize] = useState<{ w: number; h: number }>({
@@ -84,6 +88,11 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   }, [pdfDoc, pageData.page, zoom])
 
   const hoveredIndex = activeMatch?.hoveredToken.index ?? -1
+  const hoveredJumpTitle = activeMatch
+    ? activeMatch.matchType === 'equation'
+      ? `Click to jump to Eq. (${activeMatch.equation.number}) on page ${activeMatch.equation.page}`
+      : `Click to jump to definition on page ${activeMatch.primary.page}`
+    : undefined
 
   return (
     <div
@@ -96,10 +105,11 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
       <div className="token-overlay" aria-hidden="true">
         {pageData.tokens.map((tok) => {
           const isMatched = hoveredIndex === tok.index
+          const isJumpTarget = highlightedTokenIndex === tok.index
           return (
             <span
               key={tok.index}
-              className={`token-box ${isMatched ? 'token-box-defined' : ''}`}
+              className={`token-box ${isMatched ? 'token-box-defined' : ''} ${isJumpTarget ? 'token-box-jump-target' : ''}`}
               style={{
                 left: `${tok.x0 * 100}%`,
                 top: `${tok.y0 * 100}%`,
@@ -108,8 +118,10 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
               }}
               data-token-index={tok.index}
               data-token-text={tok.normalized}
+              title={isMatched ? hoveredJumpTitle : undefined}
               onMouseEnter={() => onTokenHover(tok)}
               onMouseLeave={onTokenLeave}
+              onClick={() => onTokenClick(tok)}
             />
           )
         })}
@@ -125,8 +137,11 @@ interface PdfViewerProps {
   error: string | null
   zoom: number
   activeMatch: ActiveVariableMatch | null
+  highlightedTokenIndex: number | null
+  mainFrameRef: React.RefObject<HTMLElement | null>
   onTokenHover: (token: PaperToken) => void
   onTokenLeave: () => void
+  onTokenClick: (token: PaperToken) => void
   onDropFile: (file: File) => void
   onLoadSample: () => void
 }
@@ -137,8 +152,11 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   error,
   zoom,
   activeMatch,
+  highlightedTokenIndex,
+  mainFrameRef,
   onTokenHover,
   onTokenLeave,
+  onTokenClick,
   onDropFile,
   onLoadSample,
 }) => {
@@ -201,6 +219,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
 
   return (
     <main
+      ref={mainFrameRef}
       className={`main-frame ${dragOver ? 'drag-over' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -256,8 +275,10 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                 pageData={pageData}
                 zoom={zoom}
                 activeMatch={activeMatch}
+                highlightedTokenIndex={highlightedTokenIndex}
                 onTokenHover={onTokenHover}
                 onTokenLeave={onTokenLeave}
+                onTokenClick={onTokenClick}
               />
             ))}
         </div>

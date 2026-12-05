@@ -87,11 +87,13 @@ _SYM_SUB = rf"[A-Za-z{GREEK_CHARS}][A-Za-z0-9]{{0,2}}_[A-Za-z0-9{GREEK_CHARS},+\
 _SYM_SINGLE = rf"[A-Za-z{GREEK_CHARS}]['*]?"
 _SYM_ALNUM = rf"[A-Za-z{GREEK_CHARS}][0-9]{{1,2}}"
 _SYM_SHORT_CAPS = r"[A-Z]{2,4}"
+# Lowercase short math operator/constant names (e.g. ufp, ulp, fl, eta, float, eps)
+_SYM_LOWER_MATH = r"[a-z]{2,6}"
 
 # Strict math symbol (single letter, Greek, subscripted, or letter+digit)
 STRICT_SYM_PAT = rf"(?:{_SYM_SUB}|{_SYM_ALNUM}|{_SYM_SINGLE})"
-# Broader symbol for explicit definition patterns ("denoted by KL", "queries (Q)")
-EXPLICIT_SYM_PAT = rf"(?:{_SYM_SUB}|{_SYM_ALNUM}|{_SYM_SHORT_CAPS}|{_SYM_SINGLE})"
+# Broader symbol for explicit definition patterns ("denoted by KL", "by eta", "unit in the first place (ufp)")
+EXPLICIT_SYM_PAT = rf"(?:{_SYM_SUB}|{_SYM_ALNUM}|{_SYM_SHORT_CAPS}|{_SYM_LOWER_MATH}|{_SYM_SINGLE})"
 
 _VALID_STRICT_RE = re.compile(rf"^{STRICT_SYM_PAT}$")
 _VALID_EXPLICIT_RE = re.compile(rf"^{EXPLICIT_SYM_PAT}$")
@@ -310,9 +312,9 @@ _SYM_DENOTES_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 4a. Parenthetical: "the learning rate (η)", "queries (Q)"
+# 4a. Parenthetical: "the learning rate (η)", "queries (Q)", "unit in the first place (ufp)"
 _PAREN_DEF_SYM_RE = re.compile(
-    rf"\b(?:(?:the|a|an)\s+)?([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z][A-Za-z0-9\-]*){{0,3}})\s*\(\s*({EXPLICIT_SYM_PAT})\s*\)",
+    rf"\b(?:(?:the|a|an)\s+)?([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z][A-Za-z0-9\-]*){{0,4}})\s*\(\s*({EXPLICIT_SYM_PAT})\s*\)",
 )
 
 # 4b. Parenthetical reversed: "Q (the query matrix)", "α (learning rate)"
@@ -349,19 +351,52 @@ _TABLE_DEF_RE = re.compile(
 )
 
 # 8. Function definition patterns
-# Named or symbolic function identifier: e.g. f, g, J, H, L_ce, Score, Attention, Softmax, LayerNorm
-_FUNC_NAME_PAT = rf"(?:{_SYM_SUB}|[A-Z][A-Za-z0-9]{{1,18}}|[A-Za-z{GREEK_CHARS}])"
-_FUNC_ARGS_PAT = rf"[A-Za-z0-9{GREEK_CHARS}_,\s·⋅\-\']{{1,36}}"
+# Named or symbolic function identifier: e.g. f, g, J, H, L_ce, Score, Attention, ufp, ulp, fl, float
+_FUNC_NAME_PAT = rf"(?:{_SYM_SUB}|[A-Z][A-Za-z0-9]{{1,18}}|[a-z]{{2,6}}|[A-Za-z{GREEK_CHARS}])"
+_FUNC_ARGS_PAT = rf"[A-Za-z0-9{GREEK_CHARS}_,\s·⋅\-\'˜~∘◦]{{1,36}}"
 
-# Explicit function equation: "J(θ) = L_ce(θ) + λ H(A)" or "Score(Q, K) := Q K^T / √d_k"
+# Explicit function equation: "J(θ) = L_ce(θ) + λ H(A)" or "ufp(r) := 2^⌊log 2 |r|⌋"
 _FUNC_EQ_RE = re.compile(
-    rf"(?:^|[\s,;])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)\s*(=|:=|≜|≡)\s*([^\n.;]{{2,140}})",
+    rf"(?:^|[\s,;⇒])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)\s*(=|:=|:\s*=|≜|≡)\s*([^\n.;]{{1,140}})",
 )
 
-# Prose function definition: "the function Score(Q, K) computes ..." / "Let f(x) denote ..."
+# Prose function definition: "ufp(˜E), the 'unit in the first place', denotes ..." or "Score(Q, K) computes ..."
 _FUNC_PROSE_RE = re.compile(
-    rf"(?:^|[\s,;])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)\s+"
-    rf"(?:computes?|maps?|returns?|measures?|outputs?|evaluates?|gives?|defines?|denotes?|represents?|is defined as|is)\s+([^.;]{{4,140}})",
+    rf"(?:^|[\s,;])({_FUNC_NAME_PAT})\s*\(\s*({_FUNC_ARGS_PAT})\s*\)"
+    rf"(?:\s*,\s*[^,.;]{{3,60}}\s*,)?\s+"
+    rf"(?:computes?|maps?|returns?|measures?|outputs?|evaluates?|gives?|defines?|denotes?|represents?|is defined as|is)\s+([^.;]{{4,160}})",
+    re.IGNORECASE,
+)
+
+# Inverted "Denote by <SYM>(·) <DEF>" or "We denote by <SYM> : R -> F <DEF>"
+_DENOTE_BY_INV_RE = re.compile(
+    rf"\b(?:we\s+)?denote\s+by\s+({_FUNC_NAME_PAT})"
+    rf"(?:\s*\(\s*({_FUNC_ARGS_PAT})\s*\)|\s*:\s*([^,\n.]{{3,25}}?))?\s+"
+    rf"((?:the|a|an)\s+[^.;]{{4,140}})",
+    re.IGNORECASE,
+)
+
+# Appositive-tolerant "The <DEF>, <appositive>, is denoted by <SYM>"
+_APPOS_DENOTED_RE = re.compile(
+    rf"\b(?:the|a|an)\s+([A-Za-z][A-Za-z0-9\-\s]{{2,55}}?)\s*,\s*[^;]{{4,110}}?,\s*is\s+denoted\s+(?:by|as)\s+({EXPLICIT_SYM_PAT})(?=[\s,.;:)\]]|$)",
+    re.IGNORECASE,
+)
+
+# Elided gapping after "denoted by": "..., and the <DEF> by <SYM>[, that is <EXTRA>]"
+_GAPPED_BY_RE = re.compile(
+    rf",\s+and\s+(?:the|a|an)\s+([A-Za-z][A-Za-z0-9\-\s]{{2,55}}?)\s+by\s+({EXPLICIT_SYM_PAT})"
+    rf"(?:,\s*(?:that is|i\.e\.,?)\s+([^.;]{{4,100}}))?",
+    re.IGNORECASE,
+)
+
+# Space dimension: "for p ∈ F n" (from LaTeX p \in \mathbb{F}^n)
+_SPACE_DIM_RE = re.compile(
+    rf"\b(?:for|let|with)\s+([a-zA-Z{GREEK_CHARS}])\s*∈\s*([A-Z])\s+([a-z])(?=[\s,.;:)\]]|$)",
+)
+
+# Quantified "let n floating-point numbers p_i ∈ F be given"
+_LET_COUNT_RE = re.compile(
+    rf"\blet\s+([a-z])\s+([a-z][a-z\-\s]{{3,45}}?)\s+(?:{_SYM_SUB}|[a-zA-Z])\s*∈",
     re.IGNORECASE,
 )
 
@@ -421,13 +456,33 @@ def _clean_formula(expr: str) -> str:
     return f
 
 
+def _is_math_or_eq_line(line: str) -> bool:
+    """Return True if a line looks like part of a display equation block."""
+    s = line.strip()
+    if not s or len(s) > 150:
+        return False
+    # Prose lines with many English words are not display equation lines
+    words = re.findall(r"[A-Za-z]{3,}", s)
+    if len(words) >= 8:
+        return False
+    if s.endswith(".") and len(words) >= 4:
+        return False
+    has_math_op = any(op in s for op in ("=", ":=", "≜", "≡", "≤", "≥", "≈", "⇒", "∈", "∑", "∏", "∫", "±", "·", "<", ">", "⌊", "⌋", "√", "∇"))
+    if has_math_op:
+        return True
+    # Short connector/clause lines inside multi-line display equations ("and even", "provided n u < 1", "p_i) -")
+    if len(words) <= 3 and len(s) <= 45 and not s.endswith(":") and not s.lower().startswith(("is defined", "are easily", "more precisely")):
+        return True
+    return False
+
+
 def index_equations(
     full_text: str,
     char_spans: list[tuple[int, int, int, int]],
 ) -> dict[str, dict[str, Any]]:
-    """Extract numbered equations from the paper ordered by position.
+    """Extract numbered equations (single-line and multi-line) ordered by position.
 
-    Returns a dict mapping equation number string (e.g. "1", "2") to:
+    Returns a dict mapping equation number string (e.g. "1", "1.2") to:
       { number, formula, page, token_index, context }
     """
     span_starts = [s[0] for s in char_spans]
@@ -449,8 +504,7 @@ def index_equations(
         if m:
             formula = _clean_formula(m.group(1))
             eq_num = m.group(2).strip()
-            # Ensure formula is actually mathematical (not a long prose sentence with an '=')
-            if len(formula) <= 180 and eq_num not in equations:
+            if len(formula) <= 220 and eq_num not in equations:
                 tok_idx, page = _lookup_token_at_char(l_start, span_starts, char_spans)
                 equations[eq_num] = {
                     "number": eq_num,
@@ -462,27 +516,51 @@ def index_equations(
             i += 1
             continue
 
-        # Handle case where equation is on line i and "(N)" is alone on line i+1
-        if (
-            i + 1 < n_lines
-            and any(op in line_text for op in ("=", ":=", "≜", "≡", "≤", "≥"))
-            and len(line_text.strip()) <= 180
-        ):
-            m_next = _STANDALONE_EQ_NUM_RE.match(lines[i + 1][0])
-            if m_next:
-                formula = _clean_formula(line_text)
-                eq_num = m_next.group(1).strip()
-                if formula and eq_num not in equations:
-                    tok_idx, page = _lookup_token_at_char(l_start, span_starts, char_spans)
-                    equations[eq_num] = {
-                        "number": eq_num,
-                        "formula": formula,
-                        "page": page,
-                        "token_index": tok_idx,
-                        "context": formula,
-                    }
-                i += 2
-                continue
+        # Handle standalone "(1.2)" or "(2)" line immediately following a single- or multi-line display equation
+        m_num = _STANDALONE_EQ_NUM_RE.match(line_text)
+        if m_num:
+            eq_num = m_num.group(1).strip()
+            if eq_num not in equations:
+                collected: list[str] = []
+                first_char_pos = l_start
+                j = i - 1
+                blank_run = 0
+                while j >= 0 and len(collected) < 12:
+                    prev_text, prev_start, _ = lines[j]
+                    if not prev_text.strip():
+                        blank_run += 1
+                        if blank_run > 2 or (collected and len(" ".join(collected)) > 140):
+                            break
+                        j -= 1
+                        continue
+                    blank_run = 0
+                    if _STANDALONE_EQ_NUM_RE.match(prev_text):
+                        break
+                    if _is_math_or_eq_line(prev_text):
+                        collected.append(prev_text.strip())
+                        first_char_pos = prev_start
+                        j -= 1
+                    else:
+                        break
+
+                if collected:
+                    collected.reverse()
+                    formula = _clean_formula(" ".join(collected))
+                    has_rel = any(op in formula for op in ("=", ":=", "≜", "≡", "≤", "≥", "≈", "<", ">", "⇒"))
+                    if has_rel and len(formula) <= 260:
+                        # Use the end of the equation number line so the equation's own "(1.2)"
+                        # does not self-trigger, while all later references to "(1.2)" do!
+                        tok_idx, page = _lookup_token_at_char(_l_end, span_starts, char_spans)
+                        equations[eq_num] = {
+                            "number": eq_num,
+                            "formula": formula,
+                            "page": page,
+                            "token_index": tok_idx,
+                            "context": formula,
+                        }
+            i += 1
+            continue
+
         i += 1
 
     return equations
@@ -636,6 +714,30 @@ def index_variables(
         for m in _DENOTED_BY_RE.finditer(sent):
             record(m.group(2), m.group(1), sent, sent_start, sent_start + m.start(2), 0.92, allow_short_caps=True)
 
+        # Pattern 3a-ii: "The <DEF>, <appositive>, is denoted by <SYM>"
+        for m in _APPOS_DENOTED_RE.finditer(sent):
+            record(m.group(2), m.group(1), sent, sent_start, sent_start + m.start(2), 0.93, allow_short_caps=True)
+
+        # Pattern 3a-iii: Elided gapping after "denoted by": "..., and the <DEF> by <SYM>[, that is <EXTRA>]"
+        if "denoted" in sent.lower():
+            for m in _GAPPED_BY_RE.finditer(sent):
+                base_def = m.group(1).strip()
+                extra = (m.group(3) or "").strip()
+                full_def = f"{base_def} ({extra})" if extra else base_def
+                record(m.group(2), full_def, sent, sent_start, sent_start + m.start(2), 0.93, allow_short_caps=True)
+
+        # Pattern 3a-iv: Inverted "Denote by <SYM>(·) <DEF>" / "We denote by fl: R → F <DEF>"
+        for m in _DENOTE_BY_INV_RE.finditer(sent):
+            sym = m.group(1).strip()
+            fargs = m.group(2)
+            fdom = m.group(3)
+            defn = m.group(4).strip()
+            if fargs is not None or fdom is not None:
+                sig = f"{sym}({fargs.strip()})" if fargs is not None else f"{sym}: {fdom.strip()}"
+                record(sym, defn, sent, sent_start, sent_start + m.start(1), 0.94, kind="function", signature=sig)
+            else:
+                record(sym, defn, sent, sent_start, sent_start + m.start(1), 0.92, allow_short_caps=True)
+
         # Pattern 3b: "We define X as ..."
         for m in _DEFINE_AS_RE.finditer(sent):
             record(m.group(1), m.group(2), sent, sent_start, sent_start + m.start(1), 0.92, allow_short_caps=True)
@@ -644,18 +746,18 @@ def index_variables(
         for m in _SYM_DENOTES_RE.finditer(sent):
             record(m.group(1), m.group(2), sent, sent_start, sent_start + m.start(1), 0.90, allow_short_caps=True)
 
-        # Pattern 4a: Parenthetical "the learning rate (η)", "queries (Q)"
+        # Pattern 4a: Parenthetical "the learning rate (η)", "queries (Q)", "unit in the first place (ufp)"
         for m in _PAREN_DEF_SYM_RE.finditer(sent):
             np = re.sub(r"^(?:and|or)\s+", "", m.group(1).strip(), flags=re.IGNORECASE).strip()
             sym = m.group(2).strip()
             if not np:
                 continue
             words_np = np.split()
-            # Keep only trailing noun phrase if leading words are verbs/clauses
             if words_np[0].lower() in {"section", "figure", "table", "equation", "appendix", "chapter", "algorithm", "step"}:
                 continue
+            paren_block = _APPOSITIVE_BLOCK_WORDS - {"in"}
             for idx_w in range(len(words_np) - 1, -1, -1):
-                if words_np[idx_w].lower() in _APPOSITIVE_BLOCK_WORDS:
+                if words_np[idx_w].lower() in paren_block:
                     np = " ".join(words_np[idx_w + 1:])
                     break
             record(sym, np, sent, sent_start, sent_start + m.start(2), 0.85, allow_short_caps=True)
@@ -677,9 +779,25 @@ def index_variables(
                 continue
             record(sym, np, sent, sent_start, sent_start + m.start(2), 0.78, allow_short_caps=False)
 
-        # Pattern 6: Explicit equational definition "L(θ) := ..."
+        # Pattern 6: Explicit equational definition "L(θ) := ..." or "Δ := ..."
         for m in _EQ_DEF_RE.finditer(sent):
-            record(m.group(1), f"defined as {m.group(2).strip()}", sent, sent_start, sent_start + m.start(1), 0.80, allow_short_caps=True)
+            rhs = m.group(2).strip()
+            # Stop at inequality bound if ":=" is followed by "≤ ..."
+            rhs = re.split(r"\s*(?:≤|≥|<|>|provided\b)", rhs, maxsplit=1)[0].strip()
+            if rhs:
+                record(m.group(1), f"defined as {rhs}", sent, sent_start, sent_start + m.start(1), 0.86, allow_short_caps=True)
+
+        # Pattern 6b: Vector/space dimension "for p ∈ F n" (from p ∈ F^n)
+        for m in _SPACE_DIM_RE.finditer(sent):
+            vec_sym, space_sym, dim_sym = m.group(1), m.group(2), m.group(3)
+            record(vec_sym, f"vector in {space_sym}^{dim_sym}", sent, sent_start, sent_start + m.start(1), 0.80, allow_short_caps=False)
+            record(dim_sym, f"dimension of {space_sym}^{dim_sym} (length of {vec_sym})", sent, sent_start, sent_start + m.start(3), 0.79, allow_short_caps=False)
+
+        # Pattern 6c: Quantified "let n floating-point numbers p_i ∈ F be given"
+        for m in _LET_COUNT_RE.finditer(sent):
+            cnt_sym = m.group(1).strip()
+            noun_phrase = m.group(2).strip()
+            record(cnt_sym, f"number of {noun_phrase}", sent, sent_start, sent_start + m.start(1), 0.88, allow_short_caps=False)
 
         # Pattern 7: Notation table lines
         m_tab = _TABLE_DEF_RE.match(sent)
@@ -758,6 +876,40 @@ def index_paper(
     """Index variables, functions, and numbered equations in a parsed scientific paper."""
     definitions = index_variables(full_text, char_spans)
     equations = index_equations(full_text, char_spans)
+
+    # Also extract any ":=" variable/function definitions from assembled multi-line equations
+    for eq_num, eq in equations.items():
+        formula = eq["formula"]
+        for m in _EQ_DEF_RE.finditer(formula):
+            sym = m.group(1).strip()
+            if not is_valid_variable(sym, allow_short_caps=True):
+                continue
+            rhs = re.split(r"\s*(?:≤|≥|<|>|provided\b)", m.group(2).strip(), maxsplit=1)[0].strip()
+            if not rhs:
+                continue
+            entry = {
+                "symbol": sym,
+                "definition": f"defined as {rhs}",
+                "context": formula,
+                "page": eq["page"],
+                "token_index": eq["token_index"],
+                "require_math_context": sym in MATH_CONTEXT_REQUIRED_SYMBOLS,
+                "kind": "variable",
+                "formula": f"{sym} := {rhs}",
+                "equation_number": eq_num,
+            }
+            existing = definitions.setdefault(sym, [])
+            nearby_idx = next(
+                (i for i, e in enumerate(existing) if abs(e["token_index"] - eq["token_index"]) <= 25),
+                None,
+            )
+            if nearby_idx is None:
+                existing.append(entry)
+                existing.sort(key=lambda e: e["token_index"])
+            elif len(entry["definition"]) > len(existing[nearby_idx]["definition"]):
+                # Replace truncated sentence fragment with the full assembled equation definition
+                entry["token_index"] = min(entry["token_index"], existing[nearby_idx]["token_index"])
+                existing[nearby_idx] = entry
 
     function_syms = {
         sym

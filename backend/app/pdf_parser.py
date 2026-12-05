@@ -19,6 +19,9 @@ _MATH_ITALIC_GREEK_FIX = {
     "\u03f1": "ρ",  # rho symbol -> rho
     "\u03d6": "π",  # pi symbol -> pi
     "\u03c2": "σ",  # final sigma -> sigma
+    "\u2206": "Δ",  # U+2206 INCREMENT (LaTeX \Delta) -> Greek Delta
+    "\u2126": "Ω",  # U+2126 OHM SIGN -> Greek Omega
+    "\u00b5": "μ",  # U+00B5 MICRO SIGN -> Greek mu
     "−": "-",
     "–": "-",
     "—": " — ",
@@ -351,8 +354,11 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                     pieces = _extract_pieces_from_line(line, line_counter)
                     for idx_p, piece in enumerate(pieces):
                         if piece.is_punct:
+                            # Glue ":=" together when ":" is immediately followed by "="
+                            if piece.text == "=" and cur_offset > 0 and text_parts[-1] == ":":
+                                emit_str("=")
                             # Attach closing punctuation tightly, space around operators
-                            if piece.text in ".,;:)]}":
+                            elif piece.text in ".,;:)]}":
                                 emit_str(piece.text)
                             elif piece.text in "([{":
                                 if cur_offset > 0 and not text_parts[-1].endswith((" ", "\n", "(", "[", "{")):
@@ -367,6 +373,11 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                         norm = piece.text.strip(".,;:()[]{}")
                         if not norm:
                             continue
+
+                        # Check if this token is wrapped directly in parentheses like "(1.2)"
+                        prev_is_lparen = idx_p > 0 and pieces[idx_p - 1].is_punct and pieces[idx_p - 1].text == "("
+                        next_is_rparen = idx_p + 1 < len(pieces) and pieces[idx_p + 1].is_punct and pieces[idx_p + 1].text == ")"
+                        in_parens = prev_is_lparen and next_is_rparen
 
                         if cur_offset > 0 and not text_parts[-1].endswith((" ", "\n", "(", "[", "{")):
                             emit_str(" ")
@@ -385,6 +396,11 @@ def parse_pdf(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") -> dict[
                             is_math_font=piece.math_font,
                             font_size=piece.size,
                             line_id=piece.line_id,
+                            eq_ref=(
+                                norm
+                                if in_parens and re.match(r"^\d{1,3}\.\d{1,2}[a-z]?$", norm)
+                                else None
+                            ),
                         )
                         page_tokens.append(tok)
                         all_tokens.append(tok)

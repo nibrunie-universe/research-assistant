@@ -143,6 +143,30 @@ body,
   color: var(--text-primary);
 }
 
+.btn-back {
+  background: #eef2ff;
+  color: var(--accent);
+  border-color: #c7d2fe;
+  font-weight: 600;
+}
+
+.btn-back:hover:not(:disabled) {
+  background: #e0e7ff;
+  border-color: #a5b4fc;
+}
+
+.kbd-hint {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid #c7d2fe;
+  border-radius: 4px;
+  padding: 1px 5px;
+  line-height: 1.3;
+}
+
 .url-form {
   display: flex;
   align-items: center;
@@ -417,6 +441,28 @@ body,
   background: var(--accent-soft);
   box-shadow: inset 0 -1.5px 0 var(--accent-border);
   cursor: pointer;
+}
+
+.token-box-jump-target {
+  background: rgba(245, 158, 11, 0.32);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.55);
+  border-radius: 3px;
+  animation: jumpPulse 2.2s ease-out forwards;
+}
+
+@keyframes jumpPulse {
+  0% {
+    background: rgba(245, 158, 11, 0.5);
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.7);
+  }
+  70% {
+    background: rgba(245, 158, 11, 0.25);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 
 .page-number-pill {

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import {
+  ArrowLeft,
   BookOpen,
   FileUp,
   Link2,
@@ -10,18 +11,20 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { APP_VERSION, type IndexedPaper, type PanelSide } from '../types'
+import { APP_VERSION, type IndexedPaper, type JumpOrigin, type PanelSide } from '../types'
 
 interface HeaderProps {
   paper: IndexedPaper | null
   loading: boolean
   zoom: number
   panelSide: PanelSide
+  jumpHistory: JumpOrigin[]
   onUploadFile: (file: File) => void
   onLoadUrl: (url: string) => void
   onLoadSample: () => void
   onZoomChange: (nextZoom: number) => void
   onPanelSideChange: (side: PanelSide) => void
+  onJumpBack: () => void
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,14 +32,19 @@ export const Header: React.FC<HeaderProps> = ({
   loading,
   zoom,
   panelSide,
+  jumpHistory,
   onUploadFile,
   onLoadUrl,
   onLoadSample,
   onZoomChange,
   onPanelSideChange,
+  onJumpBack,
 }) => {
   const [urlInput, setUrlInput] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+  const backShortcutLabel = isMac ? '⌥←' : 'Alt+←'
+  const lastJump = jumpHistory.length > 0 ? jumpHistory[jumpHistory.length - 1] : null
 
   const handleSubmitUrl = (e: React.FormEvent) => {
     e.preventDefault()
@@ -116,6 +124,20 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="header-right">
+        {lastJump && (
+          <button
+            type="button"
+            className="btn btn-back"
+            onClick={onJumpBack}
+            title={`Return to ${lastJump.label} on page ${lastJump.page} (${backShortcutLabel} or ${isMac ? '⌘[' : 'Ctrl+['})`}
+            data-testid="jump-back-btn"
+          >
+            <ArrowLeft size={14} />
+            <span>Back to p. {lastJump.page}</span>
+            <kbd className="kbd-hint">{backShortcutLabel}</kbd>
+          </button>
+        )}
+
         {paper && (
           <>
             <span

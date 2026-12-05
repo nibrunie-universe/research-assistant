@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.2.0'
+export const APP_VERSION = '0.3.0'
 
 export interface PaperToken {
   index: number
@@ -71,5 +71,13 @@ export interface ActiveEquationMatch {
 }
 
 export type ActiveVariableMatch = ActiveSymbolMatch | ActiveEquationMatch
+
+export interface JumpOrigin {
+  scrollTop: number
+  scrollLeft: number
+  page: number
+  tokenIndex: number
+  label: string
+}
 
 export type PanelSide = 'left' | 'right'

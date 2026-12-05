@@ -164,3 +164,65 @@ def test_api_sample_upload_and_pdf_streaming() -> None:
         files={"file": ("not-a-pdf.txt", b"hello world", "text/plain")},
     )
     assert r_bad.status_code == 400
+
+
+def test_latex_delta_eta_n_ufp_and_multiline_eq_1_2() -> None:
+    """Regression test for LaTeX-style papers (e.g. Ru11.pdf):
+    Unicode Increment ∆ (U+2206), glued :=, lowercase math functions (ufp),
+    gapped 'denoted by' (eta), space dimension (p ∈ F^n -> n), and
+    multi-line standalone numbered equations like (1.2) with bare references."""
+    import io
+    import pymupdf
+
+    html = """
+    <html><body style="font-family: Times-Roman; font-size: 10pt;">
+      <p>We introduce the "unit in the first place (ufp)" tool.</p>
+      <p>For example, for <i>p</i> ∈ <i>F</i> <i>n</i> typically</p>
+      <p>∆ := |float(∑ <i>p<sub>i</sub></i>) − ∑ <i>p<sub>i</sub></i>| ≤ <i>γ<sub>k</sub></i> ∑ |<i>p<sub>i</sub></i>|</p>
+      <p>(1.1)</p>
+      <p>We will show</p>
+      <p>∆ ≤ (<i>n</i> − 1) <i>u</i> <i>E</i></p>
+      <p>and even</p>
+      <p>∆ ≤ (<i>n</i> − 1) <i>u</i> · ufp(<i>E</i>),</p>
+      <p>(1.2)</p>
+      <p>where ufp(<i>E</i>), the "unit in the first place", denotes the largest power of 2 not larger than <i>E</i>.
+      Moreover, (1.2) is valid for all <i>n</i>.</p>
+      <p>The relative rounding error unit, the distance from 1.0 to the next smaller floating-point number,
+      is denoted by <i>u</i>, and the underflow unit by eta, that is the smallest positive floating-point number.</p>
+    </body></html>
+    """
+    story = pymupdf.Story(html=html)
+    mediabox = pymupdf.paper_rect("letter")
+    out = io.BytesIO()
+    writer = pymupdf.DocumentWriter(out)
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(mediabox + (54, 54, -54, -54))
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+
+    parsed = parse_pdf(out.getvalue())
+    res = index_paper(parsed["full_text"], parsed["char_spans"])
+    defs = res["definitions"]
+    eqs = res["equations"]
+
+    # Unicode ∆ (U+2206) normalized to Δ (U+0394) and extracted
+    assert "Δ" in defs
+    assert "float" in defs["Δ"][0]["definition"]
+
+    # n, ufp, u, eta extracted
+    assert "n" in defs
+    assert "ufp" in defs
+    assert any(e["kind"] == "function" for e in defs["ufp"])
+    assert "u" in defs
+    assert "eta" in defs
+    assert "underflow unit" in defs["eta"][0]["definition"]
+
+    # Equation 1.2 extracted as multi-line formula and referenced by bare (1.2)
+    assert "1.2" in eqs
+    assert "ufp" in eqs["1.2"]["formula"]
+    refs_12 = [t for p in parsed["pages"] for t in p["tokens"] if t.get("eq_ref") == "1.2"]
+    assert any(eqs["1.2"]["token_index"] < t["index"] for t in refs_12)
+

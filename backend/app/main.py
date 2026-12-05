@@ -29,7 +29,7 @@ from .pdf_parser import parse_pdf
 from .sample_pdf import get_sample_pdf_bytes
 
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB limit
 MAX_STORED_PAPERS = 20
 
