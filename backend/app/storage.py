@@ -69,7 +69,7 @@ class PaperStorage:
                     equation_count INTEGER NOT NULL DEFAULT 0,
                     reference_count INTEGER NOT NULL DEFAULT 0,
                     notes_json TEXT NOT NULL DEFAULT '{"notes": []}',
-                    version TEXT NOT NULL DEFAULT '0.13.0',
+                    version TEXT NOT NULL DEFAULT '0.14.0',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )

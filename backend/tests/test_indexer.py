@@ -589,6 +589,15 @@ def test_equation_2_9_with_math_words_and_prose_reference_rejection() -> None:
     assert "sharply characterized" not in eqs["2.9"]["formula"]
 
 
+def test_frontend_bundle_served_by_fastapi() -> None:
+    """Verify FastAPI serves the compiled frontend index.html at '/'."""
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers.get("content-type", "")
+    assert "Research Assistant" in r.text
+
+
+
 
 
 

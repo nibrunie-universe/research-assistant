@@ -19,13 +19,15 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .indexer import index_paper
@@ -34,9 +36,10 @@ from .sample_pdf import get_sample_pdf_bytes
 from .storage import PaperStorage
 
 
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.14.0"
 MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB limit
 SAMPLE_SOURCE = "sample:adaptive-temperature-scaling"
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 storage = PaperStorage()
 
@@ -183,7 +186,7 @@ async def fetch_paper_from_url(req: UrlRequest) -> dict[str, Any]:
             return cached
 
     headers = {
-        "User-Agent": "ResearchAssistant/0.13.0 (Scientific PDF Reader)",
+        "User-Agent": "ResearchAssistant/0.14.0 (Scientific PDF Reader)",
         "Accept": "application/pdf,*/*;q=0.8",
     }
     try:
@@ -376,3 +379,24 @@ def get_paper_index(paper_id: str) -> dict[str, Any]:
     if payload is None:
         raise HTTPException(status_code=404, detail="Paper not found.")
     return payload
+
+
+# Serve built static frontend bundle (frontend/dist/) directly from FastAPI
+# so the entire application runs with a single Python command.
+if (FRONTEND_DIST_DIR / "assets").is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")),
+        name="frontend-assets",
+    )
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend_index() -> Response:
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="Frontend bundle not built yet. Run 'cd frontend && npm run build' first.",
+        )
+    return FileResponse(index_file)
