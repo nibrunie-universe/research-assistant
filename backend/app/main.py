@@ -36,7 +36,7 @@ from .sample_pdf import get_sample_pdf_bytes
 from .storage import PaperStorage
 
 
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.15.0"
 MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB limit
 SAMPLE_SOURCE = "sample:adaptive-temperature-scaling"
 FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
@@ -147,6 +147,12 @@ class NotesUpdateRequest(BaseModel):
     notes: list[dict[str, Any]]
 
 
+class ScrollPositionRequest(BaseModel):
+    scroll_top: float
+    scroll_left: float = 0.0
+    scroll_ratio: float | None = None
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "version": APP_VERSION}
@@ -186,7 +192,7 @@ async def fetch_paper_from_url(req: UrlRequest) -> dict[str, Any]:
             return cached
 
     headers = {
-        "User-Agent": "ResearchAssistant/0.14.0 (Scientific PDF Reader)",
+        "User-Agent": "ResearchAssistant/0.15.0 (Scientific PDF Reader)",
         "Accept": "application/pdf,*/*;q=0.8",
     }
     try:
@@ -358,6 +364,19 @@ async def import_paper_notes(
     if updated is None:
         raise HTTPException(status_code=404, detail="Paper not found.")
     return updated
+
+
+@app.put("/api/papers/{paper_id}/scroll")
+def save_paper_scroll(paper_id: str, req: ScrollPositionRequest) -> dict[str, Any]:
+    state = storage.save_reading_state(
+        paper_id,
+        scroll_top=req.scroll_top,
+        scroll_left=req.scroll_left,
+        scroll_ratio=req.scroll_ratio,
+    )
+    if state is None:
+        raise HTTPException(status_code=404, detail="Paper not found.")
+    return state
 
 
 @app.get("/api/papers/{paper_id}/pdf")

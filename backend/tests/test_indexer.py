@@ -597,6 +597,43 @@ def test_frontend_bundle_served_by_fastapi() -> None:
     assert "Research Assistant" in r.text
 
 
+def test_scroll_position_persistence_and_restore(tmp_path, monkeypatch) -> None:
+    """Verify PUT /api/papers/{id}/scroll persists scroll position in SQLite,
+    restores it when the paper is reopened, and preserves it across reparse."""
+    import app.main as main_mod
+    from app.storage import PaperStorage
+
+    monkeypatch.setattr(main_mod, "storage", PaperStorage(data_dir=tmp_path))
+
+    r_open = client.post("/api/papers/sample")
+    assert r_open.status_code == 200
+    paper_id = r_open.json()["paper_id"]
+    assert r_open.json()["reading_state"] == {}
+
+    # Save scroll position
+    r_save = client.put(
+        f"/api/papers/{paper_id}/scroll",
+        json={"scroll_top": 842.0, "scroll_left": 12.0, "scroll_ratio": 0.425},
+    )
+    assert r_save.status_code == 200
+    assert r_save.json()["scroll_top"] == 842.0
+    assert r_save.json()["scroll_ratio"] == 0.425
+
+    # Reopen from library -> reading_state restored
+    r_reopen = client.get(f"/api/papers/{paper_id}")
+    assert r_reopen.status_code == 200
+    rs = r_reopen.json()["reading_state"]
+    assert rs["scroll_top"] == 842.0
+    assert rs["scroll_left"] == 12.0
+    assert rs["scroll_ratio"] == 0.425
+
+    # Preserved across reparse
+    r_reparse = client.post(f"/api/papers/{paper_id}/reparse")
+    assert r_reparse.status_code == 200
+    assert r_reparse.json()["reading_state"]["scroll_top"] == 842.0
+
+
+
 
 
 

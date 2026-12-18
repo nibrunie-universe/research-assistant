@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.14.0'
+export const APP_VERSION = '0.15.0'
 
 export interface PaperToken {
   index: number
@@ -91,6 +91,13 @@ export interface PaperNote {
   updated_at: string
 }
 
+export interface ReadingState {
+  scroll_top?: number
+  scroll_left?: number
+  scroll_ratio?: number
+  updated_at?: string
+}
+
 export interface IndexedPaper {
   paper_id: string
   version?: string
@@ -107,6 +114,7 @@ export interface IndexedPaper {
   function_count: number
   equation_count: number
   reference_count?: number
+  reading_state?: ReadingState
   pdf_url: string
   cached?: boolean
   updated_at?: string

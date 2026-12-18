@@ -187,10 +187,141 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const jsonInputRef = useRef<HTMLInputElement | null>(null)
+  const restoredPaperIdRef = useRef<string | null>(null)
+  const isRestoringScrollRef = useRef(false)
+  const latestScrollRef = useRef<{
+    paperId: string
+    scrollTop: number
+    scrollLeft: number
+    scrollRatio: number
+  } | null>(null)
 
   useEffect(() => {
     setEditingTitle(false)
+    restoredPaperIdRef.current = null
   }, [paper?.paper_id])
+
+  // Restore last scroll position once the PDF pages are mounted for the active paper
+  useEffect(() => {
+    if (!paper || !pdfDoc || pdfLoading) return
+    if (restoredPaperIdRef.current === paper.paper_id) return
+    const container = mainFrameRef.current
+    if (!container) return
+
+    restoredPaperIdRef.current = paper.paper_id
+
+    let savedTop: number | undefined = paper.reading_state?.scroll_top
+    let savedLeft: number | undefined = paper.reading_state?.scroll_left
+    let savedRatio: number | undefined = paper.reading_state?.scroll_ratio
+
+    // Fallback to localStorage if backend reading_state is empty
+    if (typeof savedTop !== 'number') {
+      try {
+        const raw = window.localStorage.getItem(`ra:scroll:${paper.paper_id}`)
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (typeof parsed.scroll_top === 'number') savedTop = parsed.scroll_top
+          if (typeof parsed.scroll_left === 'number') savedLeft = parsed.scroll_left
+          if (typeof parsed.scroll_ratio === 'number') savedRatio = parsed.scroll_ratio
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const frameId = window.requestAnimationFrame(() => {
+      const el = mainFrameRef.current
+      if (!el) return
+      isRestoringScrollRef.current = true
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+      let targetTop = 0
+      if (typeof savedTop === 'number' && savedTop > 0) {
+        targetTop = Math.min(savedTop, maxScroll)
+      } else if (typeof savedRatio === 'number' && savedRatio > 0 && maxScroll > 0) {
+        targetTop = Math.round(savedRatio * maxScroll)
+      }
+      const targetLeft = typeof savedLeft === 'number' && savedLeft > 0 ? savedLeft : 0
+      el.scrollTo({ top: targetTop, left: targetLeft, behavior: 'auto' })
+      window.setTimeout(() => {
+        isRestoringScrollRef.current = false
+      }, 100)
+    })
+
+    return () => window.cancelAnimationFrame(frameId)
+  }, [paper, pdfDoc, pdfLoading, mainFrameRef])
+
+  // Record main-frame scroll position (debounced + immediate flush on switch/unload)
+  useEffect(() => {
+    const el = mainFrameRef.current
+    if (!el || !paper) return
+    const paperId = paper.paper_id
+    let timer: number | null = null
+
+    const persistScroll = (
+      top: number,
+      left: number,
+      ratio: number,
+      keepalive = false,
+    ) => {
+      const payload = {
+        scroll_top: Math.round(top),
+        scroll_left: Math.round(left),
+        scroll_ratio: Number(ratio.toFixed(5)),
+      }
+      try {
+        window.localStorage.setItem(`ra:scroll:${paperId}`, JSON.stringify(payload))
+      } catch {
+        // ignore storage quota errors
+      }
+      fetch(`/api/papers/${paperId}/scroll`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive,
+      }).catch(() => {
+        // ignore transient network errors
+      })
+    }
+
+    const onScroll = () => {
+      if (isRestoringScrollRef.current) return
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+      const ratio = maxScroll > 0 ? el.scrollTop / maxScroll : 0
+      latestScrollRef.current = {
+        paperId,
+        scrollTop: el.scrollTop,
+        scrollLeft: el.scrollLeft,
+        scrollRatio: ratio,
+      }
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        persistScroll(el.scrollTop, el.scrollLeft, ratio, false)
+      }, 300)
+    }
+
+    const onBeforeUnload = () => {
+      const latest = latestScrollRef.current
+      if (latest && latest.paperId === paperId) {
+        persistScroll(latest.scrollTop, latest.scrollLeft, latest.scrollRatio, true)
+      }
+    }
+
+    el.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('beforeunload', onBeforeUnload)
+
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      if (timer !== null) {
+        window.clearTimeout(timer)
+      }
+      const latest = latestScrollRef.current
+      if (latest && latest.paperId === paperId) {
+        persistScroll(latest.scrollTop, latest.scrollLeft, latest.scrollRatio, true)
+      }
+    }
+  }, [paper, mainFrameRef])
 
   useEffect(() => {
     if (!paper) {

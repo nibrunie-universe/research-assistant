@@ -69,7 +69,8 @@ class PaperStorage:
                     equation_count INTEGER NOT NULL DEFAULT 0,
                     reference_count INTEGER NOT NULL DEFAULT 0,
                     notes_json TEXT NOT NULL DEFAULT '{"notes": []}',
-                    version TEXT NOT NULL DEFAULT '0.14.0',
+                    reading_state_json TEXT NOT NULL DEFAULT '{}',
+                    version TEXT NOT NULL DEFAULT '0.15.0',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -87,6 +88,10 @@ class PaperStorage:
             if "reference_count" not in cols:
                 conn.execute(
                     "ALTER TABLE papers ADD COLUMN reference_count INTEGER NOT NULL DEFAULT 0"
+                )
+            if "reading_state_json" not in cols:
+                conn.execute(
+                    """ALTER TABLE papers ADD COLUMN reading_state_json TEXT NOT NULL DEFAULT '{}'"""
                 )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_papers_source ON papers(source)"
@@ -127,6 +132,17 @@ class PaperStorage:
         else:
             ann = json.loads(row["annotations_json"])
 
+        try:
+            reading_state = json.loads(
+                row["reading_state_json"]
+                if "reading_state_json" in row.keys() and row["reading_state_json"]
+                else "{}"
+            )
+            if not isinstance(reading_state, dict):
+                reading_state = {}
+        except Exception:
+            reading_state = {}
+
         return {
             "paper_id": row["paper_id"],
             "version": ann.get("version", row["version"]),
@@ -143,6 +159,7 @@ class PaperStorage:
             "function_count": row["function_count"],
             "equation_count": row["equation_count"],
             "reference_count": len(ann.get("references", {})) if isinstance(ann.get("references"), dict) else (row["reference_count"] if "reference_count" in row.keys() else 0),
+            "reading_state": reading_state,
             "pdf_url": f"/api/papers/{row['paper_id']}/pdf",
             "cached": cached,
             "updated_at": row["updated_at"],
@@ -310,6 +327,15 @@ class PaperStorage:
                 ),
             )
 
+        existing_reading_state: dict[str, Any] = {}
+        if existing and existing.get("reading_state_json"):
+            try:
+                parsed_rs = json.loads(existing["reading_state_json"])
+                if isinstance(parsed_rs, dict):
+                    existing_reading_state = parsed_rs
+            except Exception:
+                existing_reading_state = {}
+
         return {
             "paper_id": paper_id,
             "version": version,
@@ -326,6 +352,7 @@ class PaperStorage:
             "function_count": function_count,
             "equation_count": equation_count,
             "reference_count": reference_count,
+            "reading_state": existing_reading_state,
             "pdf_url": f"/api/papers/{paper_id}/pdf",
             "cached": False,
             "updated_at": now,
@@ -508,3 +535,31 @@ class PaperStorage:
             )
 
         return notes_doc
+
+    def save_reading_state(
+        self,
+        paper_id: str,
+        *,
+        scroll_top: float,
+        scroll_left: float,
+        scroll_ratio: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist the last main-frame scroll position for a paper in SQLite."""
+        existing = self.get_record_meta(paper_id)
+        if not existing:
+            return None
+
+        state: dict[str, Any] = {
+            "scroll_top": max(0.0, float(scroll_top)),
+            "scroll_left": max(0.0, float(scroll_left)),
+        }
+        if scroll_ratio is not None:
+            state["scroll_ratio"] = max(0.0, min(1.0, float(scroll_ratio)))
+        state["updated_at"] = _utc_now_iso()
+
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE papers SET reading_state_json = ? WHERE paper_id = ?",
+                (json.dumps(state), paper_id),
+            )
+        return state
